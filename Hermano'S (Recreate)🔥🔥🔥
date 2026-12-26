@@ -13719,3 +13719,1083 @@ do
         end
     end
 end
+-- Master Bottom Addon: Forced Right HUD, GUI Overlay Blocker, Compact Range Slider, No-Turn Attack Aura & Close Popup
+do
+    local Players          = game:GetService("Players")
+    local RunService       = game:GetService("RunService")
+    local TweenService     = game:GetService("TweenService")
+    local UserInputService = game:GetService("UserInputService")
+    local Workspace        = game:GetService("Workspace")
+    local LocalPlayer      = Players.LocalPlayer
+    local env              = (getgenv and getgenv()) or _G
+
+    -- Stop any earlier bottom-addon guard loops before taking over
+    for _, oldKey in ipairs({ "__BFRightHudGuardStop", "__BFMasterGuiFixStop" }) do
+        if type(rawget(env, oldKey)) == "function" then
+            pcall(env[oldKey])
+            env[oldKey] = nil
+        end
+    end
+
+    local alive = true
+    local conns = {}
+
+    local function bindConn(sig, fn)
+        local c = sig:Connect(function(...)
+            if not alive or (type(State) == "table" and State.Running == false) then
+                return
+            end
+            fn(...)
+        end)
+        table.insert(conns, c)
+        if type(Core) == "table" and type(Core.TrackConn) == "function" then
+            Core.TrackConn(c)
+        end
+        return c
+    end
+
+    local function getGuiRoots()
+        local roots, seen = {}, {}
+        local function add(inst)
+            if inst and not seen[inst] then
+                seen[inst] = true
+                table.insert(roots, inst)
+            end
+        end
+        if type(gethui) == "function" then
+            local ok, ui = pcall(gethui)
+            if ok then add(ui) end
+        end
+        local okCore, core = pcall(function() return game:GetService("CoreGui") end)
+        if okCore then add(core) end
+        if LocalPlayer then
+            add(LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+        end
+        return roots
+    end
+
+    local function findHubGui()
+        if type(UI) == "table" and UI.ScreenGui and UI.ScreenGui.Parent then
+            return UI.ScreenGui
+        end
+        for _, root in ipairs(getGuiRoots()) do
+            for _, ch in ipairs(root:GetChildren()) do
+                if ch:IsA("ScreenGui") then
+                    if ch.Name == "BloxFruit_PVP_Hub"
+                        or ch.Name == "HermanosDev_PVP_Hub"
+                        or ch:FindFirstChild("CameraLockButton", true) ~= nil
+                        or ch:FindFirstChild("TPToTargetButton", true) ~= nil
+                    then
+                        return ch
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function findButtonByNameOrText(root, targetName, targetTextLower)
+        if not root then return nil end
+        local byName = root:FindFirstChild(targetName, true)
+        if byName and byName:IsA("GuiObject") then
+            return byName
+        end
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("TextButton") and string.lower(d.Text or "") == targetTextLower then
+                return d
+            end
+        end
+        return nil
+    end
+
+    local screenGui = findHubGui()
+    local mainWin   = (type(UI) == "table" and UI.MainWindow and UI.MainWindow.Parent and UI.MainWindow)
+        or (screenGui and screenGui:FindFirstChild("MainWindow", true))
+        or nil
+
+    -- ========================================================================
+    -- [1] FORCE CAMERA LOCK & TP TO TARGET TO TOP-RIGHT (REPARENTED + LOCKED)
+    -- ========================================================================
+    pcall(function()
+        if not screenGui then return end
+
+        screenGui.DisplayOrder   = 9999999
+        screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        screenGui.IgnoreGuiInset = true
+
+        local camBtn = (type(UI) == "table" and UI.CamLockBtn and UI.CamLockBtn.Parent and UI.CamLockBtn)
+            or findButtonByNameOrText(screenGui, "CameraLockButton", "camera lock")
+        local tpBtn  = (type(UI) == "table" and UI.TPBtn and UI.TPBtn.Parent and UI.TPBtn)
+            or findButtonByNameOrText(screenGui, "TPToTargetButton", "tp to target")
+
+        local oldCamParent = camBtn and camBtn.Parent
+        local oldTpParent  = tpBtn and tpBtn.Parent
+
+        local rightHud = screenGui:FindFirstChild("BFRightQuickHUD")
+        if rightHud then
+            rightHud:Destroy()
+        end
+
+        rightHud = Instance.new("Frame")
+        rightHud.Name                   = "BFRightQuickHUD"
+        rightHud.AnchorPoint            = Vector2.new(1, 0)
+        rightHud.Position               = UDim2.new(1, -12, 0, 52)
+        rightHud.Size                   = UDim2.fromOffset(108, 66)
+        rightHud.BackgroundTransparency = 1
+        rightHud.BorderSizePixel        = 0
+        rightHud.ZIndex                 = 45
+        rightHud.Parent                 = screenGui
+
+        if camBtn then
+            camBtn.Parent      = rightHud
+            camBtn.AnchorPoint = Vector2.new(0, 0)
+            camBtn.Position    = UDim2.fromOffset(0, 0)
+            camBtn.Size        = UDim2.fromOffset(108, 29)
+            camBtn.ZIndex      = 46
+            camBtn.Active      = true
+            camBtn.Visible     = true
+        end
+
+        if tpBtn then
+            tpBtn.Parent      = rightHud
+            tpBtn.AnchorPoint = Vector2.new(0, 0)
+            tpBtn.Position    = UDim2.fromOffset(0, 35)
+            tpBtn.Size        = UDim2.fromOffset(108, 29)
+            tpBtn.ZIndex      = 46
+            tpBtn.Active      = true
+            tpBtn.Visible     = true
+        end
+
+        -- Remove old left-side containers so nothing invisible sits on the left
+        for _, oldName in ipairs({ "FixedQuickHUD", "FixedHermanosQuickHUD" }) do
+            local oldCont = screenGui:FindFirstChild(oldName)
+            if oldCont and oldCont ~= rightHud then
+                pcall(function() oldCont:Destroy() end)
+            end
+        end
+        if oldCamParent and oldCamParent ~= screenGui and oldCamParent ~= rightHud and #oldCamParent:GetChildren() == 0 then
+            pcall(function() oldCamParent:Destroy() end)
+        end
+        if oldTpParent and oldTpParent ~= screenGui and oldTpParent ~= rightHud and oldTpParent ~= oldCamParent and #oldTpParent:GetChildren() == 0 then
+            pcall(function() oldTpParent:Destroy() end)
+        end
+
+        local locking = false
+        local function enforceRightSide()
+            if locking or not rightHud or not rightHud.Parent then return end
+            locking = true
+            rightHud.AnchorPoint = Vector2.new(1, 0)
+            rightHud.Position    = UDim2.new(1, -12, 0, 52)
+            rightHud.Size        = UDim2.fromOffset(108, 66)
+            rightHud.ZIndex      = 45
+            if camBtn and camBtn.Parent then
+                if camBtn.Parent ~= rightHud then camBtn.Parent = rightHud end
+                camBtn.AnchorPoint = Vector2.new(0, 0)
+                camBtn.Position    = UDim2.fromOffset(0, 0)
+                camBtn.Size        = UDim2.fromOffset(108, 29)
+                camBtn.ZIndex      = 46
+            end
+            if tpBtn and tpBtn.Parent then
+                if tpBtn.Parent ~= rightHud then tpBtn.Parent = rightHud end
+                tpBtn.AnchorPoint = Vector2.new(0, 0)
+                tpBtn.Position    = UDim2.fromOffset(0, 35)
+                tpBtn.Size        = UDim2.fromOffset(108, 29)
+                tpBtn.ZIndex      = 46
+            end
+            locking = false
+        end
+
+        enforceRightSide()
+        bindConn(rightHud:GetPropertyChangedSignal("Position"), enforceRightSide)
+        bindConn(rightHud:GetPropertyChangedSignal("AnchorPoint"), enforceRightSide)
+        if camBtn then
+            bindConn(camBtn:GetPropertyChangedSignal("Position"), enforceRightSide)
+            bindConn(camBtn:GetPropertyChangedSignal("Parent"), enforceRightSide)
+        end
+        if tpBtn then
+            bindConn(tpBtn:GetPropertyChangedSignal("Position"), enforceRightSide)
+            bindConn(tpBtn:GetPropertyChangedSignal("Parent"), enforceRightSide)
+        end
+
+        -- Keep PvP Radar minimized pill parked cleanly below TP To Target on the right
+        local sideBox = screenGui:FindFirstChild("LocatorMinimizedSideBox", true)
+        if sideBox and sideBox:IsA("GuiObject") then
+            sideBox.AnchorPoint = Vector2.new(1, 0)
+            sideBox.Position    = UDim2.new(1, -12, 0, 126)
+            sideBox.ZIndex      = 45
+        end
+    end)
+
+    -- ========================================================================
+    -- [2] FIX GUI OVERLAYS, ZINDEX LAYERING, V-ICON CLEARANCE & MAIN WINDOW SCALE
+    -- ========================================================================
+    pcall(function()
+        if not screenGui then return end
+
+        local whiteScr  = screenGui:FindFirstChild("WhiteScreenOverlay", true)
+        local fovCircle = (type(UI) == "table" and UI.FOVCircleFrame) or screenGui:FindFirstChild("FOVCircle", true)
+        local camDot    = screenGui:FindFirstChild("CameraLockInvisibleGreenDot", true)
+        local topBanner = (type(UI) == "table" and UI.TopBannerPill) or screenGui:FindFirstChild("TopBannerPill", true)
+        local vToggle   = (type(UI) == "table" and UI.FloatingToggleBtn) or screenGui:FindFirstChild("FloatingToggleIcon", true)
+        local locWin    = screenGui:FindFirstChild("ServerPvpLocatorWindow", true)
+        local passModal = screenGui:FindFirstChild("NewGuiPasswordModal", true)
+        local notifHold = screenGui:FindFirstChild("NotificationHolder", true)
+
+        if whiteScr and whiteScr:IsA("GuiObject") then whiteScr.ZIndex = 1 end
+        if camDot and camDot:IsA("GuiObject") then camDot.ZIndex = 3 end
+        if topBanner and topBanner:IsA("GuiObject") then
+            topBanner.AnchorPoint = Vector2.new(0.5, 0)
+            topBanner.Position    = UDim2.new(0.5, 0, 0, 4)
+            topBanner.Size        = UDim2.fromOffset(226, 26)
+            topBanner.ZIndex      = 15
+        end
+        if vToggle and vToggle:IsA("GuiObject") then
+            vToggle.AnchorPoint = Vector2.new(0.5, 0)
+            vToggle.Position    = UDim2.new(0.5, 0, 0, 34)
+            vToggle.Size        = UDim2.fromOffset(34, 34)
+            vToggle.ZIndex      = 55
+        end
+        if locWin and locWin:IsA("GuiObject") then locWin.ZIndex = 65 end
+        if passModal and passModal:IsA("GuiObject") then passModal.ZIndex = 70 end
+        if notifHold and notifHold:IsA("GuiObject") then notifHold.ZIndex = 75 end
+
+        -- Keep FOVCircle strictly behind MainWindow and hide ring while menu is open
+        local fovStroke = fovCircle and fovCircle:FindFirstChildOfClass("UIStroke")
+        local function syncFovVisibility()
+            if not fovCircle then return end
+            fovCircle.ZIndex = 2
+            local menuOpen = (mainWin ~= nil and mainWin.Visible == true)
+            if fovStroke then
+                fovStroke.Transparency = menuOpen and 1 or 0.05
+            end
+        end
+
+        if fovCircle then
+            syncFovVisibility()
+            bindConn(fovCircle:GetPropertyChangedSignal("ZIndex"), function()
+                if fovCircle.ZIndex ~= 2 then
+                    fovCircle.ZIndex = 2
+                end
+            end)
+            bindConn(fovCircle:GetPropertyChangedSignal("Visible"), syncFovVisibility)
+        end
+
+        if mainWin and mainWin:IsA("GuiObject") then
+            local TOP_SAFE_Y    = 74
+            local LEFT_SAFE_X   = 12
+            local RIGHT_RESERVE = 132
+
+            mainWin.AnchorPoint      = Vector2.new(0, 0)
+            mainWin.Position         = UDim2.new(0, LEFT_SAFE_X, 0, TOP_SAFE_Y)
+            mainWin.ZIndex           = 30
+            mainWin.Active           = true
+            mainWin.ClipsDescendants = true
+
+            local scaleObj = mainWin:FindFirstChildOfClass("UIScale")
+            if not scaleObj then
+                scaleObj        = Instance.new("UIScale")
+                scaleObj.Scale  = 1
+                scaleObj.Parent = mainWin
+            end
+
+            local winStroke = mainWin:FindFirstChildOfClass("UIStroke")
+
+            -- Full-window input sink behind child panels so clicks never bleed through to Blox Fruits HUD
+            local oldSink = mainWin:FindFirstChild("OverlayInputBlocker")
+            if oldSink then oldSink:Destroy() end
+
+            local inputSink = Instance.new("TextButton")
+            inputSink.Name                   = "OverlayInputBlocker"
+            inputSink.Size                   = UDim2.fromScale(1, 1)
+            inputSink.BackgroundTransparency = 1
+            inputSink.AutoButtonColor        = false
+            inputSink.Text                   = ""
+            inputSink.Active                 = true
+            inputSink.ZIndex                 = 1
+            inputSink.Parent                 = mainWin
+
+            local function computeSafeScale()
+                local cam   = Workspace.CurrentCamera
+                local vp    = cam and cam.ViewportSize or Vector2.new(800, 380)
+                local baseW = math.max(mainWin.Size.X.Offset, 1)
+                local baseH = math.max(mainWin.Size.Y.Offset, 1)
+                local maxW  = math.max(240, vp.X - LEFT_SAFE_X - RIGHT_RESERVE)
+                local maxH  = math.max(160, vp.Y - TOP_SAFE_Y - 10)
+                return math.clamp(math.min(1.0, maxW / baseW, maxH / baseH), 0.50, 1.0)
+            end
+
+            local capping = false
+            local function clampScale()
+                if capping then return end
+                local maxS = computeSafeScale()
+                if scaleObj.Scale > maxS + 0.002 then
+                    capping        = true
+                    scaleObj.Scale = maxS
+                    capping        = false
+                end
+            end
+
+            scaleObj.Scale = computeSafeScale()
+
+            -- Override UI.SetMainWindowOpen so opening the menu uses our safe scale and never overlaps V or right HUD
+            if type(UI) == "table" then
+                local animSeq = 0
+                local activeTweens = {}
+
+                local function cancelTweens()
+                    for i = #activeTweens, 1, -1 do
+                        pcall(function() activeTweens[i]:Cancel() end)
+                        activeTweens[i] = nil
+                    end
+                end
+
+                function UI.SetMainWindowOpen(shouldOpen)
+                    animSeq += 1
+                    local mySeq = animSeq
+                    if type(Config) == "table" then
+                        Config.UI_Visible = (shouldOpen == true)
+                    end
+                    cancelTweens()
+
+                    local targetS = computeSafeScale()
+                    if shouldOpen then
+                        if type(State) == "table" then State.GuiHiddenByChat = false end
+                        if screenGui and not screenGui.Enabled then screenGui.Enabled = true end
+                        mainWin.AnchorPoint = Vector2.new(0, 0)
+                        if not mainWin.Visible then
+                            scaleObj.Scale                 = targetS * 0.88
+                            mainWin.BackgroundTransparency = 0.75
+                            if winStroke then winStroke.Transparency = 0.85 end
+                            mainWin.Visible = true
+                        end
+                        local t1 = TweenService:Create(scaleObj, TweenInfo.new(0.20, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = targetS })
+                        local t2 = TweenService:Create(mainWin, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { BackgroundTransparency = 0.05 })
+                        table.insert(activeTweens, t1)
+                        table.insert(activeTweens, t2)
+                        t1:Play()
+                        t2:Play()
+                        if winStroke then
+                            local t3 = TweenService:Create(winStroke, TweenInfo.new(0.18), { Transparency = 0.20 })
+                            table.insert(activeTweens, t3)
+                            t3:Play()
+                        end
+                        syncFovVisibility()
+                    else
+                        local t1 = TweenService:Create(scaleObj, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = targetS * 0.85 })
+                        local t2 = TweenService:Create(mainWin, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 0.92 })
+                        table.insert(activeTweens, t1)
+                        table.insert(activeTweens, t2)
+                        t1:Play()
+                        t2:Play()
+                        if winStroke then
+                            local t3 = TweenService:Create(winStroke, TweenInfo.new(0.14), { Transparency = 1.0 })
+                            table.insert(activeTweens, t3)
+                            t3:Play()
+                        end
+                        task.delay(0.15, function()
+                            if animSeq == mySeq and (type(Config) ~= "table" or not Config.UI_Visible) then
+                                mainWin.Visible = false
+                                syncFovVisibility()
+                            end
+                        end)
+                    end
+                end
+
+                function UI.ToggleMainWindow()
+                    UI.SetMainWindowOpen(not (mainWin.Visible == true))
+                end
+            end
+
+            bindConn(scaleObj:GetPropertyChangedSignal("Scale"), clampScale)
+            bindConn(mainWin:GetPropertyChangedSignal("Size"), clampScale)
+            bindConn(mainWin:GetPropertyChangedSignal("Visible"), function()
+                syncFovVisibility()
+                clampScale()
+            end)
+
+            if Workspace.CurrentCamera then
+                bindConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), function()
+                    mainWin.AnchorPoint = Vector2.new(0, 0)
+                    mainWin.Position    = UDim2.new(0, LEFT_SAFE_X, 0, TOP_SAFE_Y)
+                    scaleObj.Scale      = computeSafeScale()
+                end)
+            end
+        end
+    end)
+
+    -- ========================================================================
+    -- [3] COMPACT 42px SILENT AIM RANGE SLIDER (0 -> 5000 IN 200 STEPS -> UNLIMITED)
+    -- ========================================================================
+    pcall(function()
+        if not mainWin then return end
+        local contentArea = mainWin:FindFirstChild("ContentArea")
+        local combatPage  = contentArea and contentArea:FindFirstChild("CombatPage")
+        if not combatPage then return end
+
+        local oldStepped = combatPage:FindFirstChild("Silent Aim Range_SteppedRangeCard")
+        local oldSlider  = combatPage:FindFirstChild("Silent Aim Range_SliderCard")
+        local slotOrder  = (oldStepped and oldStepped.LayoutOrder) or (oldSlider and oldSlider.LayoutOrder) or 9
+
+        if oldStepped then oldStepped:Destroy() end
+        if oldSlider then oldSlider:Destroy() end
+
+        local stepSize  = 200
+        local maxFinite = 5000
+        local maxStep   = math.floor(maxFinite / stepSize)
+        local unlimStep = maxStep + 1
+
+        local card = Instance.new("Frame")
+        card.Name                   = "Silent Aim Range_SliderCard"
+        card.LayoutOrder            = slotOrder
+        card.Size                   = UDim2.new(1, 0, 0, 42)
+        card.BackgroundColor3       = Theme.CardBg
+        card.BackgroundTransparency = Theme.CardTrans
+        card.ZIndex                 = 13
+        card.Parent                 = combatPage
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 9)
+        corner.Parent       = card
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Color        = Theme.CardStroke
+        stroke.Thickness    = 1
+        stroke.Transparency = 0.55
+        stroke.Parent       = card
+
+        local titleLbl = Instance.new("TextLabel")
+        titleLbl.Position               = UDim2.new(0, 14, 0.5, -9)
+        titleLbl.Size                   = UDim2.new(1, -178, 0, 18)
+        titleLbl.BackgroundTransparency = 1
+        titleLbl.Font                   = Enum.Font.GothamBold
+        titleLbl.Text                   = "Silent Aim Range"
+        titleLbl.TextColor3             = Theme.TextPrimary
+        titleLbl.TextSize               = 12
+        titleLbl.TextXAlignment         = Enum.TextXAlignment.Left
+        titleLbl.ZIndex                 = 14
+        titleLbl.Parent                 = card
+
+        local valLbl = Instance.new("TextLabel")
+        valLbl.AnchorPoint            = Vector2.new(1, 0.5)
+        valLbl.Position               = UDim2.new(1, -108, 0.5, 0)
+        valLbl.Size                   = UDim2.fromOffset(58, 18)
+        valLbl.BackgroundTransparency = 1
+        valLbl.Font                   = Enum.Font.GothamBold
+        valLbl.Text                   = tostring(Config.AimRange or 1200)
+        valLbl.TextColor3             = Theme.AccentCyan
+        valLbl.TextSize               = 11
+        valLbl.TextXAlignment         = Enum.TextXAlignment.Right
+        valLbl.ZIndex                 = 14
+        valLbl.Parent                 = card
+
+        local track = Instance.new("Frame")
+        track.AnchorPoint      = Vector2.new(1, 0.5)
+        track.Position         = UDim2.new(1, -14, 0.5, 0)
+        track.Size             = UDim2.fromOffset(86, 5)
+        track.BackgroundColor3 = Theme.SliderTrack
+        track.ZIndex           = 14
+        track.Parent           = card
+
+        local tc = Instance.new("UICorner")
+        tc.CornerRadius = UDim.new(1, 0)
+        tc.Parent       = track
+
+        local fill = Instance.new("Frame")
+        fill.Size             = UDim2.new(0, 0, 1, 0)
+        fill.BackgroundColor3 = Theme.SliderFill
+        fill.ZIndex           = 15
+        fill.Parent           = track
+
+        local fc = Instance.new("UICorner")
+        fc.CornerRadius = UDim.new(1, 0)
+        fc.Parent       = fill
+
+        local thumb = Instance.new("Frame")
+        thumb.AnchorPoint      = Vector2.new(0.5, 0.5)
+        thumb.Position         = UDim2.new(0, 0, 0.5, 0)
+        thumb.Size             = UDim2.fromOffset(14, 14)
+        thumb.BackgroundColor3 = Theme.SliderThumb
+        thumb.ZIndex           = 16
+        thumb.Parent           = track
+
+        local thc = Instance.new("UICorner")
+        thc.CornerRadius = UDim.new(1, 0)
+        thc.Parent       = thumb
+
+        local touchPad = Instance.new("TextButton")
+        touchPad.AnchorPoint            = Vector2.new(1, 0.5)
+        touchPad.Position               = UDim2.new(1, -10, 0.5, 0)
+        touchPad.Size                   = UDim2.fromOffset(96, 28)
+        touchPad.BackgroundTransparency = 1
+        touchPad.AutoButtonColor        = false
+        touchPad.Text                   = ""
+        touchPad.ZIndex                 = 17
+        touchPad.Parent                 = card
+
+        local function applyStep(stepIdx, notifyState)
+            local clamped = math.clamp(math.floor(stepIdx + 0.5), 0, unlimStep)
+            local alpha   = clamped / unlimStep
+            local isUnlim = (clamped >= unlimStep)
+            local studs   = isUnlim and maxFinite or (clamped * stepSize)
+
+            fill.Size      = UDim2.new(alpha, 0, 1, 0)
+            thumb.Position = UDim2.new(alpha, 0, 0.5, 0)
+
+            if isUnlim then
+                valLbl.Text           = "Unlimited"
+                valLbl.TextColor3     = Theme.SuccessGreen
+                fill.BackgroundColor3 = Theme.VisualGreen
+            else
+                valLbl.Text           = tostring(studs)
+                valLbl.TextColor3     = Theme.AccentCyan
+                fill.BackgroundColor3 = Theme.SliderFill
+            end
+
+            if notifyState then
+                Config.AimRange          = studs
+                Config.AimRangeUnlimited = isUnlim
+                if not isUnlim and studs == 0 then
+                    State.StickyTarget     = nil
+                    State.VisualLineTarget = nil
+                    State.CurrentTarget    = nil
+                    if SilentAim and SilentAim.Clear then
+                        SilentAim.Clear()
+                    end
+                end
+            end
+        end
+
+        local startStep = Config.AimRangeUnlimited and unlimStep
+            or math.clamp(math.floor(((tonumber(Config.AimRange) or 1200) / stepSize) + 0.5), 0, maxStep)
+        applyStep(startStep, false)
+
+        local dragging = false
+        local function updateFromX(absX)
+            local w    = math.max(track.AbsoluteSize.X, 1)
+            local relX = math.clamp((absX - track.AbsolutePosition.X) / w, 0, 1)
+            applyStep(relX * unlimStep, true)
+        end
+
+        bindConn(touchPad.InputBegan, function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                combatPage.ScrollingEnabled = false
+                updateFromX(inp.Position.X)
+            end
+        end)
+
+        bindConn(UserInputService.InputChanged, function(inp)
+            if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+                updateFromX(inp.Position.X)
+            end
+        end)
+
+        bindConn(UserInputService.InputEnded, function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                if dragging then
+                    dragging = false
+                    combatPage.ScrollingEnabled = true
+                end
+            end
+        end)
+
+        UI.AimRangeSliderRef = {
+            Set = function(studsVal, isUnlim)
+                if isUnlim then
+                    applyStep(unlimStep, false)
+                else
+                    applyStep(math.floor(((tonumber(studsVal) or 1200) / stepSize) + 0.5), false)
+                end
+            end
+        }
+
+        local sidebar   = mainWin:FindFirstChild("Sidebar")
+        local searchBox = sidebar and sidebar:FindFirstChildWhichIsA("TextBox", true)
+        if searchBox then
+            bindConn(searchBox:GetPropertyChangedSignal("Text"), function()
+                local q = string.lower(searchBox.Text or "")
+                card.Visible = (q == "" or string.find("silent aim range studs distance unlimited", q, 1, true) ~= nil)
+            end)
+        end
+    end)
+
+    -- ========================================================================
+    -- [4] SILENT 360 ATTACK AURA (ZERO CHARACTER TURNING)
+    -- ========================================================================
+    pcall(function()
+        if type(Aura) ~= "table" or type(Core) ~= "table" then return end
+
+        local lastEquipTick    = 0
+        local lastFruitM1Tick  = 0
+        local lastAuraFireTick = 0
+        local comboIndex       = 1
+
+        if type(SilentAim) == "table" and type(SilentAim.AlignSkillToTarget) == "function" then
+            if type(rawget(env, "__BFOrigAlignSkill")) ~= "function" then
+                env.__BFOrigAlignSkill = SilentAim.AlignSkillToTarget
+            end
+            local baseAlign = env.__BFOrigAlignSkill
+            SilentAim.AlignSkillToTarget = function(...)
+                if Config.AttackAura and (os.clock() - lastAuraFireTick) < 0.30 then
+                    return
+                end
+                return baseAlign(...)
+            end
+        end
+
+        local skippedNames = {
+            compass = true, chalice = true, goblet = true, torch = true,
+            fruit = true, bait = true, cup = true, tool = true,
+            awakening = true, agility = true, instinct = true
+        }
+
+        local function getWeaponPriority(tool)
+            if not tool or not tool:IsA("Tool") then return 0, false end
+
+            local tip = string.lower(tostring(tool.ToolTip or ""))
+            local wt  = string.lower(tostring(tool:GetAttribute("WeaponType") or ""))
+            if tip == "gun" or wt == "gun" or tip == "wear" or tip == "accessory" or tip == "jobtool" then
+                return 0, false
+            end
+
+            if tool:FindFirstChild("Eat")
+                or tool:FindFirstChild("EatRemote")
+                or tool:FindFirstChild("DropRemote")
+                or tool:FindFirstChild("Store")
+                or tool:FindFirstChild("FruitModel")
+            then
+                return 0, false
+            end
+
+            local low = string.lower(tool.Name or "")
+            if skippedNames[low] or string.find(low, " fruit", 1, true) then
+                return 0, false
+            end
+
+            if tip == "melee" or wt == "melee" then
+                return 3, false
+            elseif tip == "sword" or wt == "sword" then
+                return 2, false
+            elseif tip == "blox fruit" or tip == "demon fruit" or wt == "blox fruit" or wt == "demon fruit"
+                or tool:FindFirstChild("LeftClickRemote") ~= nil or string.find(tool.Name, "-", 1, true) ~= nil
+            then
+                return 1, true
+            end
+
+            if tool:FindFirstChild("RemoteEvent") or tool:FindFirstChild("MousePos") then
+                return 2, false
+            end
+            return 0, false
+        end
+
+        local function isTransformed(char)
+            if not char then return false end
+            return char:GetAttribute("Transformed") == true
+                or char:GetAttribute("BeastForm") == true
+                or char:GetAttribute("DragonForm") == true
+                or char:GetAttribute("VenomForm") == true
+                or char:FindFirstChild("LeftClickRemote", true) ~= nil
+        end
+
+        local function ensureWeaponEquipped(myChar, myHum)
+            local current = myChar:FindFirstChildOfClass("Tool")
+            if current then
+                local prio, isFruit = getWeaponPriority(current)
+                if prio > 0 then return current, isFruit end
+            elseif isTransformed(myChar) then
+                return nil, true
+            end
+
+            local now = os.clock()
+            if (now - lastEquipTick) < 0.25 then return nil, false end
+
+            local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+            if not bp then return nil, false end
+
+            local bestTool, bestPrio, bestIsFruit = nil, 0, false
+            for _, item in ipairs(bp:GetChildren()) do
+                if item:IsA("Tool") then
+                    local prio, isFruit = getWeaponPriority(item)
+                    if prio > bestPrio then
+                        bestPrio    = prio
+                        bestTool    = item
+                        bestIsFruit = isFruit
+                    end
+                end
+            end
+
+            if bestTool and myHum then
+                lastEquipTick = now
+                pcall(function() myHum:EquipTool(bestTool) end)
+                return bestTool, bestIsFruit
+            end
+            return nil, false
+        end
+
+        local function getHitPart(model)
+            return model:FindFirstChild("HumanoidRootPart")
+                or model:FindFirstChild("UpperTorso")
+                or model:FindFirstChild("Torso")
+                or model:FindFirstChild("Head")
+                or model.PrimaryPart
+                or model:FindFirstChildWhichIsA("BasePart")
+        end
+
+        local function collectTargets(myChar, myPos, maxRadius)
+            local found, seen = {}, {}
+
+            local function scanFolder(folder)
+                if not folder then return end
+                for _, npc in ipairs(folder:GetChildren()) do
+                    if npc:IsA("Model") and npc ~= myChar and not seen[npc] and not State.BlacklistedTargets[npc] then
+                        local hum = npc:FindFirstChildOfClass("Humanoid")
+                        if hum and hum.Health > 0.5 then
+                            local okSt, st = pcall(hum.GetState, hum)
+                            if not (okSt and st == Enum.HumanoidStateType.Dead) then
+                                local part = getHitPart(npc)
+                                if part and part.Parent then
+                                    local dist = (part.Position - myPos).Magnitude
+                                    if dist <= maxRadius then
+                                        seen[npc] = true
+                                        table.insert(found, { Model = npc, Part = part, Dist = dist })
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            scanFolder(Core.GetEnemiesFolder() or Workspace:FindFirstChild("Enemies"))
+            scanFolder(Workspace:FindFirstChild("SeaBeasts"))
+
+            local mode = Config.AimTarget or "Player"
+            if mode == "Player" or mode == "Both" then
+                local localSafe = Core.IsLocalPlayerInsideSafeZone()
+                for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
+                    local char = Core.GetCharacter(plr)
+                    if char and char ~= myChar and not seen[char] then
+                        local canHit, pvpState = Core.CanTargetPlayer(plr)
+                        if canHit and pvpState ~= "Disable Pvp" and (not localSafe or pvpState == "InCombat") then
+                            local part = getHitPart(char)
+                            if part then
+                                local dist = (part.Position - myPos).Magnitude
+                                if dist <= maxRadius then
+                                    seen[char] = true
+                                    table.insert(found, { Model = char, Part = part, Dist = dist })
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            if #found == 0 then return nil, {} end
+            table.sort(found, function(a, b) return a.Dist < b.Dist end)
+
+            local hitList = {}
+            local cap = math.min(#found, 12)
+            for i = 1, cap do
+                hitList[i] = { found[i].Model, found[i].Part }
+            end
+            return found[1].Part, hitList
+        end
+
+        local function resolveAttackRemotes()
+            if State.RegisterAttack and State.RegisterAttack.Parent and State.RegisterHit and State.RegisterHit.Parent then
+                return State.RegisterAttack, State.RegisterHit
+            end
+            Core.ResolveCombatNet(true)
+            return State.RegisterAttack, State.RegisterHit
+        end
+
+        function Aura.Collect360Targets(myChar, myPos, maxRadius)
+            return collectTargets(myChar, myPos, maxRadius)
+        end
+
+        function Aura.ExecuteFastAttack()
+            if not Config.AttackAura or not State.IsLocalAlive or State.AutoSafeActive or AntiHacker.Active then return end
+            if Config.AntiStun and AntiStun.IsStunned then return end
+            if SilentAim and SilentAim.IsHoldingSkill and SilentAim.IsHoldingSkill() then return end
+            if SilentAim and SilentAim.IsFlightActive and SilentAim.IsFlightActive() then return end
+            if not Core.IsPlayerAlive(LocalPlayer) then return end
+
+            local myChar = Core.GetCharacter(LocalPlayer)
+            local myHrp  = Core.GetRootPart(LocalPlayer)
+            local myHum  = Core.GetHumanoid(LocalPlayer)
+            if not myChar or not myHrp or not myHum or myHum.Health <= 0.5 then return end
+
+            local auraReach = math.clamp(tonumber(Config.AttackAuraRadius) or 68, 20, 75)
+            local basePart, hitList = collectTargets(myChar, myHrp.Position, auraReach)
+            if not basePart or #hitList == 0 then return end
+
+            local weapon, isFruit = ensureWeaponEquipped(myChar, myHum)
+            if not weapon and not isFruit then return end
+
+            if weapon then
+                local holdVal = weapon:FindFirstChild("Holding")
+                if holdVal and holdVal:IsA("BoolValue") and holdVal.Value == true then return end
+            end
+
+            local savedRot = myHrp.CFrame.Rotation
+            lastAuraFireTick = os.clock()
+
+            local regAtk, regHit = resolveAttackRemotes()
+            if regAtk then pcall(function() regAtk:FireServer(0) end) end
+            if regHit then pcall(function() regHit:FireServer(basePart, hitList) end) end
+
+            pcall(function()
+                local renv   = getrenv and getrenv() or _G
+                local sendFn = (renv and renv._G and renv._G.SendHitsToServer) or _G.SendHitsToServer
+                if type(sendFn) == "function" then
+                    sendFn(basePart, hitList)
+                end
+            end)
+
+            if NetHitAuth.Captured and NetHitAuth.Remote and NetHitAuth.Remote.Parent then
+                local meshOrHead = basePart.Parent and (basePart.Parent:FindFirstChildWhichIsA("MeshPart") or basePart) or basePart
+                local obfArgs = {
+                    NetHitAuth.HitToken, NetHitAuth.SessionId, meshOrHead, hitList,
+                    [6] = NetHitAuth.SessionHex
+                }
+                pcall(function() NetHitAuth.Remote:FireServer(unpack(obfArgs, 1, 6)) end)
+            end
+
+            local lcRemote = (weapon and weapon:FindFirstChild("LeftClickRemote", true))
+                or (isFruit and myChar:FindFirstChild("LeftClickRemote", true))
+                or nil
+            if lcRemote and lcRemote:IsA("RemoteEvent") and (lastAuraFireTick - lastFruitM1Tick) >= 0.22 then
+                lastFruitM1Tick = lastAuraFireTick
+                local diff = basePart.Position - myHrp.Position
+                local dir  = (diff.Magnitude > 0.01) and diff.Unit or myHrp.CFrame.LookVector
+                comboIndex = (comboIndex % 4) + 1
+                State.ComboCounter = comboIndex
+                pcall(function() lcRemote:FireServer(dir, comboIndex) end)
+            end
+
+            if not isFruit then
+                local ac = Core.GetCombatActiveController()
+                if ac then
+                    pcall(function()
+                        ac.timeToNextAttack = 0
+                        ac.attacking        = false
+                        ac.blocking         = false
+                        ac.increment        = 3
+                        ac.hitboxMagnitude  = auraReach
+                    end)
+                end
+            end
+
+            if myHrp and myHrp.Parent then
+                myHrp.CFrame = CFrame.new(myHrp.Position) * savedRot
+            end
+        end
+
+        Core.ExecuteFastAttack = Aura.ExecuteFastAttack
+    end)
+
+    -- ========================================================================
+    -- [5] X BUTTON CLOSE CONFIRMATION POPUP (RED CLOSE / GREY CANCEL)
+    -- ========================================================================
+    pcall(function()
+        if not screenGui or not mainWin then return end
+
+        for _, oldModal in ipairs({ "BFAddonCloseBackdrop", "BFMasterCloseBackdrop", "BFCloseConfirmBackdrop" }) do
+            local m = screenGui:FindFirstChild(oldModal)
+            if m then m:Destroy() end
+        end
+
+        local backdrop = Instance.new("TextButton")
+        backdrop.Name                   = "BFMasterCloseBackdrop"
+        backdrop.Size                   = UDim2.fromScale(1, 1)
+        backdrop.BackgroundColor3       = Color3.fromRGB(0, 0, 0)
+        backdrop.BackgroundTransparency = 0.45
+        backdrop.AutoButtonColor        = false
+        backdrop.Text                   = ""
+        backdrop.Visible                = false
+        backdrop.ZIndex                 = 95
+        backdrop.Parent                 = screenGui
+
+        local modal = Instance.new("Frame")
+        modal.Name                   = "CloseConfirmModal"
+        modal.AnchorPoint            = Vector2.new(0.5, 0.5)
+        modal.Position               = UDim2.fromScale(0.5, 0.5)
+        modal.Size                   = UDim2.fromOffset(276, 128)
+        modal.BackgroundColor3       = Color3.fromRGB(20, 22, 30)
+        modal.BackgroundTransparency = 0.04
+        modal.Active                 = true
+        modal.ZIndex                 = 96
+        modal.Parent                 = backdrop
+
+        local mc = Instance.new("UICorner")
+        mc.CornerRadius = UDim.new(0, 12)
+        mc.Parent       = modal
+
+        local ms = Instance.new("UIStroke")
+        ms.Color        = Color3.fromRGB(72, 80, 102)
+        ms.Thickness    = 1.2
+        ms.Transparency = 0.2
+        ms.Parent       = modal
+
+        local title = Instance.new("TextLabel")
+        title.Position               = UDim2.new(0, 16, 0, 14)
+        title.Size                   = UDim2.new(1, -32, 0, 20)
+        title.BackgroundTransparency = 1
+        title.Font                   = Enum.Font.GothamBold
+        title.Text                   = "Close GUI?"
+        title.TextColor3             = Color3.fromRGB(246, 248, 252)
+        title.TextSize               = 15
+        title.TextXAlignment         = Enum.TextXAlignment.Left
+        title.ZIndex                 = 97
+        title.Parent                 = modal
+
+        local desc = Instance.new("TextLabel")
+        desc.Position               = UDim2.new(0, 16, 0, 38)
+        desc.Size                   = UDim2.new(1, -32, 0, 32)
+        desc.BackgroundTransparency = 1
+        desc.Font                   = Enum.Font.Gotham
+        desc.Text                   = "Do you want to close the script? Execute it again anytime to reload."
+        desc.TextColor3             = Color3.fromRGB(165, 172, 190)
+        desc.TextSize               = 11
+        desc.TextWrapped            = true
+        desc.TextXAlignment         = Enum.TextXAlignment.Left
+        desc.ZIndex                 = 97
+        desc.Parent                 = modal
+
+        local cancelBtn = Instance.new("TextButton")
+        cancelBtn.Name             = "CancelBtn"
+        cancelBtn.Position         = UDim2.new(0, 16, 1, -44)
+        cancelBtn.Size             = UDim2.new(0.5, -22, 0, 30)
+        cancelBtn.BackgroundColor3 = Color3.fromRGB(88, 94, 108)
+        cancelBtn.AutoButtonColor  = false
+        cancelBtn.Font             = Enum.Font.GothamBold
+        cancelBtn.Text             = "Cancel"
+        cancelBtn.TextColor3       = Color3.fromRGB(245, 247, 250)
+        cancelBtn.TextSize         = 12
+        cancelBtn.ZIndex           = 98
+        cancelBtn.Parent           = modal
+
+        local cbc = Instance.new("UICorner")
+        cbc.CornerRadius = UDim.new(0, 7)
+        cbc.Parent       = cancelBtn
+
+        local closeBtn = Instance.new("TextButton")
+        closeBtn.Name             = "CloseBtn"
+        closeBtn.Position         = UDim2.new(0.5, 6, 1, -44)
+        closeBtn.Size             = UDim2.new(0.5, -22, 0, 30)
+        closeBtn.BackgroundColor3 = Color3.fromRGB(220, 38, 48)
+        closeBtn.AutoButtonColor  = false
+        closeBtn.Font             = Enum.Font.GothamBold
+        closeBtn.Text             = "Close"
+        closeBtn.TextColor3       = Color3.fromRGB(255, 255, 255)
+        closeBtn.TextSize         = 12
+        closeBtn.ZIndex           = 98
+        closeBtn.Parent           = modal
+
+        local rbc = Instance.new("UICorner")
+        rbc.CornerRadius = UDim.new(0, 7)
+        rbc.Parent       = closeBtn
+
+        local function dismissPopup()
+            backdrop.Visible = false
+        end
+
+        local function unloadScript()
+            backdrop.Visible = false
+            alive = false
+
+            if type(Config) == "table" then
+                for k, v in pairs(Config) do
+                    if type(v) == "boolean" then Config[k] = false end
+                end
+            end
+
+            if type(rawget(env, "__BFHubStop")) == "function" then
+                pcall(env.__BFHubStop)
+            else
+                if type(State) == "table" then State.Running = false end
+                pcall(RunService.Set3dRenderingEnabled, RunService, true)
+                for i = #conns, 1, -1 do
+                    pcall(function() conns[i]:Disconnect() end)
+                    conns[i] = nil
+                end
+                if screenGui and screenGui.Parent then pcall(function() screenGui:Destroy() end) end
+                if VisualsFolder and VisualsFolder.Parent then pcall(function() VisualsFolder:Destroy() end) end
+                if WorldVisualsFolder and WorldVisualsFolder.Parent then pcall(function() WorldVisualsFolder:Destroy() end) end
+            end
+        end
+
+        bindConn(cancelBtn.MouseButton1Click, dismissPopup)
+        bindConn(backdrop.MouseButton1Click, dismissPopup)
+        bindConn(closeBtn.MouseButton1Click, unloadScript)
+
+        local headerBar = mainWin:FindFirstChild("HeaderBar")
+        if headerBar then
+            for _, ch in ipairs(headerBar:GetChildren()) do
+                if ch:IsA("TextButton") then
+                    if ch.Name == "AddonCloseXBtn" or ch.Name == "MasterCloseXBtn" then
+                        ch:Destroy()
+                    elseif ch.AnchorPoint.X == 1 and ch.Position.X.Scale == 1 and ch.Position.X.Offset == -6 then
+                        ch.Visible = false
+                    end
+                end
+            end
+
+            local newX = Instance.new("TextButton")
+            newX.Name                   = "MasterCloseXBtn"
+            newX.AnchorPoint            = Vector2.new(1, 0.5)
+            newX.Position               = UDim2.new(1, -6, 0.5, 0)
+            newX.Size                   = UDim2.fromOffset(22, 22)
+            newX.BackgroundColor3       = Theme.CardBg
+            newX.BackgroundTransparency = 0.65
+            newX.AutoButtonColor        = false
+            newX.Text                   = ""
+            newX.ZIndex                 = 28
+            newX.Parent                 = headerBar
+
+            local nxc = Instance.new("UICorner")
+            nxc.CornerRadius = UDim.new(0, 6)
+            nxc.Parent       = newX
+
+            local nxIco = Instance.new("ImageLabel")
+            nxIco.AnchorPoint            = Vector2.new(0.5, 0.5)
+            nxIco.Position               = UDim2.fromScale(0.5, 0.5)
+            nxIco.Size                   = UDim2.fromOffset(12, 12)
+            nxIco.BackgroundTransparency = 1
+            nxIco.Image                  = LucideIcons.Close
+            nxIco.ImageColor3            = Theme.TextSecondary
+            nxIco.ZIndex                 = 29
+            nxIco.Parent                 = newX
+
+            bindConn(newX.MouseEnter, function()
+                TweenService:Create(newX, TweenInfo.new(0.12), {
+                    BackgroundColor3       = Color3.fromRGB(205, 32, 42),
+                    BackgroundTransparency = 0.10
+                }):Play()
+                nxIco.ImageColor3 = Theme.TextPrimary
+            end)
+            bindConn(newX.MouseLeave, function()
+                TweenService:Create(newX, TweenInfo.new(0.12), {
+                    BackgroundColor3       = Theme.CardBg,
+                    BackgroundTransparency = 0.65
+                }):Play()
+                nxIco.ImageColor3 = Theme.TextSecondary
+            end)
+            bindConn(newX.MouseButton1Click, function()
+                backdrop.Visible = true
+            end)
+        end
+    end)
+
+    env.__BFMasterGuiFixStop = function()
+        alive = false
+        for i = #conns, 1, -1 do
+            pcall(function() conns[i]:Disconnect() end)
+            conns[i] = nil
+        end
+    end
+
+    if type(UI) == "table" and type(UI.Notify) == "function" then
+        UI.Notify("GUI Fix Loaded", "Right HUD locked, overlays blocked & X popup active.", 2.5)
+    end
+end
