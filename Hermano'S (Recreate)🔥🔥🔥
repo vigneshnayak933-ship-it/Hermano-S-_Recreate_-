@@ -12586,50 +12586,104 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 13 END: GUARDED MASTER LOOPS, SMOOTH CAMERA LOCK, INPUTS & SHUTDOWN] <<<<<<<<<<<<<<<<<<<<
+-- Bottom addon: GUI overlap fix, compact range slider, no-turn Attack Aura, X close confirmation popup
 do
     local screenGui = UI and UI.ScreenGui
     local mainWin   = UI and UI.MainWindow
+    local addonConns = {}
 
-    -- Fix FOV circle drawing on top of the main menu
-    if UI and UI.FOVCircleFrame then
-        UI.FOVCircleFrame.ZIndex = 2
+    local function bindConn(sig, fn)
+        local c = sig:Connect(function(...)
+            if not State.Running then return end
+            fn(...)
+        end)
+        table.insert(addonConns, c)
+        if Core and Core.TrackConn then
+            Core.TrackConn(c)
+        end
+        return c
     end
 
-    -- Top-right stacked Camera Lock & TP To Target
+    -- 1. Fix GUI layering & FOVCircle drawing on top of the main menu
+    if UI and UI.FOVCircleFrame then
+        local fov = UI.FOVCircleFrame
+        fov.ZIndex = 1
+        bindConn(fov:GetPropertyChangedSignal("ZIndex"), function()
+            if fov.ZIndex ~= 1 then
+                fov.ZIndex = 1
+            end
+        end)
+    end
+
+    -- Keep floating V toggle clear above the panel and always clickable
+    local vBtn = UI and (UI.FloatingToggleBtn or (screenGui and screenGui:FindFirstChild("FloatingToggleIcon")))
+    if vBtn then
+        vBtn.AnchorPoint = Vector2.new(0.5, 0)
+        vBtn.Position    = UDim2.new(0.5, 0, 0, 38)
+        vBtn.ZIndex      = 40
+        for _, d in ipairs(vBtn:GetDescendants()) do
+            if d:IsA("GuiObject") then
+                d.ZIndex = math.max(d.ZIndex, 41)
+            end
+        end
+    end
+
+    -- Move Camera Lock & TP To Target to top-right, stacked vertically
     if screenGui then
         local quickHud = screenGui:FindFirstChild("FixedQuickHUD")
         if quickHud then
             quickHud.AnchorPoint = Vector2.new(1, 0)
             quickHud.Position    = UDim2.new(1, -12, 0, 52)
             quickHud.Size        = UDim2.fromOffset(104, 62)
+            quickHud.ZIndex      = 25
 
             local camBtn = quickHud:FindFirstChild("CameraLockButton")
             if camBtn then
                 camBtn.Position = UDim2.fromOffset(0, 0)
+                camBtn.ZIndex   = 25
             end
             local tpBtn = quickHud:FindFirstChild("TPToTargetButton")
             if tpBtn then
                 tpBtn.Position = UDim2.fromOffset(0, 34)
+                tpBtn.ZIndex   = 25
             end
         end
+    end
 
-        -- Keep floating V toggle clear of the main window header
-        local vBtn = UI.FloatingToggleBtn or screenGui:FindFirstChild("FloatingToggleIcon")
-        if vBtn then
-            vBtn.AnchorPoint = Vector2.new(0.5, 0)
-            vBtn.Position    = UDim2.new(0.5, 0, 0, 42)
-            vBtn.ZIndex      = 32
+    -- Position main panel top-left and clamp scale so it never overlaps the V button or edges
+    local function fitMainWindow()
+        if not mainWin then return end
+        local cam = Workspace.CurrentCamera or Camera
+        local vp  = cam and cam.ViewportSize or Vector2.new(800, 380)
+        local sz  = mainWin.Size
+        local baseW = math.max(sz.X.Offset, 1)
+        local baseH = math.max(sz.Y.Offset, 1)
+
+        local topY = 84
+        local leftX = 12
+        local rightReserve = 128 -- space for top-right Camera Lock / TP buttons
+        local maxW = math.max(260, vp.X - leftX - rightReserve)
+        local maxH = math.max(180, vp.Y - topY - 12)
+
+        local scaleObj = mainWin:FindFirstChildOfClass("UIScale")
+        if scaleObj then
+            local targetScale = math.clamp(math.min(1.0, maxW / baseW, maxH / baseH), 0.56, 1.0)
+            scaleObj.Scale = targetScale
+        end
+
+        mainWin.AnchorPoint = Vector2.new(0, 0)
+        mainWin.Position    = UDim2.new(0, leftX, 0, topY)
+        mainWin.ZIndex      = 20
+    end
+
+    if mainWin then
+        fitMainWindow()
+        if Workspace.CurrentCamera then
+            bindConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), fitMainWindow)
         end
     end
 
-    -- Position main panel top-left below Roblox icons & floating V button
-    if mainWin then
-        mainWin.AnchorPoint = Vector2.new(0, 0)
-        mainWin.Position    = UDim2.new(0, 12, 0, 86)
-        mainWin.ZIndex      = 10
-    end
-
-    -- Compact 42px Silent Aim Range slider (0 -> 5000 in 200-stud steps -> Unlimited)
+    -- 2. Compact 42px Silent Aim Range slider (0 -> 5000 in 200-stud steps -> Unlimited)
     do
         local contentArea = mainWin and mainWin:FindFirstChild("ContentArea")
         local combatPage  = contentArea and contentArea:FindFirstChild("CombatPage")
@@ -12652,7 +12706,7 @@ do
             card.Size                   = UDim2.new(1, 0, 0, 42)
             card.BackgroundColor3       = Theme.CardBg
             card.BackgroundTransparency = Theme.CardTrans
-            card.ZIndex                 = 13
+            card.ZIndex                 = 23
             card.Parent                 = combatPage
 
             local corner = Instance.new("UICorner")
@@ -12674,7 +12728,7 @@ do
             titleLbl.TextColor3             = Theme.TextPrimary
             titleLbl.TextSize               = 12
             titleLbl.TextXAlignment         = Enum.TextXAlignment.Left
-            titleLbl.ZIndex                 = 14
+            titleLbl.ZIndex                 = 24
             titleLbl.Parent                 = card
 
             local valLbl = Instance.new("TextLabel")
@@ -12687,7 +12741,7 @@ do
             valLbl.TextColor3             = Theme.AccentCyan
             valLbl.TextSize               = 11
             valLbl.TextXAlignment         = Enum.TextXAlignment.Right
-            valLbl.ZIndex                 = 14
+            valLbl.ZIndex                 = 24
             valLbl.Parent                 = card
 
             local track = Instance.new("Frame")
@@ -12695,7 +12749,7 @@ do
             track.Position         = UDim2.new(1, -14, 0.5, 0)
             track.Size             = UDim2.fromOffset(86, 5)
             track.BackgroundColor3 = Theme.SliderTrack
-            track.ZIndex           = 14
+            track.ZIndex           = 24
             track.Parent           = card
 
             local tc = Instance.new("UICorner")
@@ -12705,7 +12759,7 @@ do
             local fill = Instance.new("Frame")
             fill.Size             = UDim2.new(0, 0, 1, 0)
             fill.BackgroundColor3 = Theme.SliderFill
-            fill.ZIndex           = 15
+            fill.ZIndex           = 25
             fill.Parent           = track
 
             local fc = Instance.new("UICorner")
@@ -12717,7 +12771,7 @@ do
             thumb.Position         = UDim2.new(0, 0, 0.5, 0)
             thumb.Size             = UDim2.fromOffset(14, 14)
             thumb.BackgroundColor3 = Theme.SliderThumb
-            thumb.ZIndex           = 16
+            thumb.ZIndex           = 26
             thumb.Parent           = track
 
             local thc = Instance.new("UICorner")
@@ -12731,7 +12785,7 @@ do
             touchPad.BackgroundTransparency = 1
             touchPad.AutoButtonColor        = false
             touchPad.Text                   = ""
-            touchPad.ZIndex                 = 17
+            touchPad.ZIndex                 = 27
             touchPad.Parent                 = card
 
             local function applyStep(stepIdx, notifyState)
@@ -12778,28 +12832,28 @@ do
                 applyStep(relX * unlimStep, true)
             end
 
-            Core.TrackConn(touchPad.InputBegan:Connect(function(inp)
+            bindConn(touchPad.InputBegan, function(inp)
                 if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
                     dragging = true
                     combatPage.ScrollingEnabled = false
                     updateFromX(inp.Position.X)
                 end
-            end))
+            end)
 
-            Core.TrackConn(UserInputService.InputChanged:Connect(function(inp)
+            bindConn(UserInputService.InputChanged, function(inp)
                 if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
                     updateFromX(inp.Position.X)
                 end
-            end))
+            end)
 
-            Core.TrackConn(UserInputService.InputEnded:Connect(function(inp)
+            bindConn(UserInputService.InputEnded, function(inp)
                 if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
                     if dragging then
                         dragging = false
                         combatPage.ScrollingEnabled = true
                     end
                 end
-            end))
+            end)
 
             UI.AimRangeSliderRef = {
                 Set = function(studsVal, isUnlim)
@@ -12814,20 +12868,31 @@ do
             local sidebar   = mainWin:FindFirstChild("Sidebar")
             local searchBox = sidebar and sidebar:FindFirstChildWhichIsA("TextBox", true)
             if searchBox then
-                Core.TrackConn(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+                bindConn(searchBox:GetPropertyChangedSignal("Text"), function()
                     local q = string.lower(searchBox.Text or "")
                     card.Visible = (q == "" or string.find("silent aim range studs distance unlimited", q, 1, true) ~= nil)
-                end))
+                end)
             end
         end
     end
 
-    -- Silent 360 attack aura (never rotates or turns your character)
+    -- 3. Silent 360 Attack Aura (never turns character toward the NPC/player)
     do
-        local lastEquipTick   = 0
-        local lastSwingTick   = 0
-        local lastFruitM1Tick = 0
-        local comboIndex      = 1
+        local lastEquipTick    = 0
+        local lastFruitM1Tick  = 0
+        local lastAuraFireTick = 0
+        local comboIndex       = 1
+
+        -- Prevent SilentAim's skill rotator from spinning your character during Attack Aura hits
+        if SilentAim and type(SilentAim.AlignSkillToTarget) == "function" then
+            local origAlign = SilentAim.AlignSkillToTarget
+            SilentAim.AlignSkillToTarget = function(...)
+                if Config.AttackAura and (os.clock() - lastAuraFireTick) < 0.30 then
+                    return
+                end
+                return origAlign(...)
+            end
+        end
 
         local skippedNames = {
             compass = true, chalice = true, goblet = true, torch = true,
@@ -13059,9 +13124,11 @@ do
                 end
             end
 
-            local regAtk, regHit = resolveAttackRemotes()
-            local now = os.clock()
+            -- Record aura tick and save current facing so nothing turns your character
+            local savedRot = myHrp.CFrame.Rotation
+            lastAuraFireTick = os.clock()
 
+            local regAtk, regHit = resolveAttackRemotes()
             if regAtk then
                 pcall(function()
                     regAtk:FireServer(0)
@@ -13101,8 +13168,8 @@ do
             local lcRemote = (weapon and weapon:FindFirstChild("LeftClickRemote", true))
                 or (isFruit and myChar:FindFirstChild("LeftClickRemote", true))
                 or nil
-            if lcRemote and lcRemote:IsA("RemoteEvent") and (now - lastFruitM1Tick) >= 0.22 then
-                lastFruitM1Tick = now
+            if lcRemote and lcRemote:IsA("RemoteEvent") and (lastAuraFireTick - lastFruitM1Tick) >= 0.22 then
+                lastFruitM1Tick = lastAuraFireTick
                 local diff = basePart.Position - myHrp.Position
                 local dir  = (diff.Magnitude > 0.01) and diff.Unit or myHrp.CFrame.LookVector
                 comboIndex = (comboIndex % 4) + 1
@@ -13123,16 +13190,241 @@ do
                         ac.hitboxMagnitude  = auraReach
                     end)
                 end
+            end
 
-                if weapon and (now - lastSwingTick) >= 0.16 then
-                    lastSwingTick = now
-                    pcall(function()
-                        weapon:Activate()
-                    end)
-                end
+            -- Restore original facing if anything nudged rotation during the aura tick
+            if myHrp and myHrp.Parent then
+                myHrp.CFrame = CFrame.new(myHrp.Position) * savedRot
             end
         end
 
         Core.ExecuteFastAttack = Aura.ExecuteFastAttack
+    end
+
+    -- 4. X button close confirmation popup (red Close = unload script, grey Cancel = dismiss popup)
+    if screenGui and mainWin then
+        local oldBackdrop = screenGui:FindFirstChild("BFAddonCloseBackdrop")
+        if oldBackdrop then
+            oldBackdrop:Destroy()
+        end
+
+        local backdrop = Instance.new("TextButton")
+        backdrop.Name                   = "BFAddonCloseBackdrop"
+        backdrop.Size                   = UDim2.fromScale(1, 1)
+        backdrop.BackgroundColor3       = Color3.fromRGB(0, 0, 0)
+        backdrop.BackgroundTransparency = 0.45
+        backdrop.AutoButtonColor        = false
+        backdrop.Text                   = ""
+        backdrop.Visible                = false
+        backdrop.ZIndex                 = 80
+        backdrop.Parent                 = screenGui
+
+        local modal = Instance.new("Frame")
+        modal.Name                   = "CloseConfirmModal"
+        modal.AnchorPoint            = Vector2.new(0.5, 0.5)
+        modal.Position               = UDim2.fromScale(0.5, 0.5)
+        modal.Size                   = UDim2.fromOffset(276, 128)
+        modal.BackgroundColor3       = Color3.fromRGB(20, 22, 30)
+        modal.BackgroundTransparency = 0.04
+        modal.Active                 = true
+        modal.ZIndex                 = 81
+        modal.Parent                 = backdrop
+
+        local mc = Instance.new("UICorner")
+        mc.CornerRadius = UDim.new(0, 12)
+        mc.Parent       = modal
+
+        local ms = Instance.new("UIStroke")
+        ms.Color        = Color3.fromRGB(72, 80, 102)
+        ms.Thickness    = 1.2
+        ms.Transparency = 0.2
+        ms.Parent       = modal
+
+        local title = Instance.new("TextLabel")
+        title.Position               = UDim2.new(0, 16, 0, 14)
+        title.Size                   = UDim2.new(1, -32, 0, 20)
+        title.BackgroundTransparency = 1
+        title.Font                   = Enum.Font.GothamBold
+        title.Text                   = "Close GUI?"
+        title.TextColor3             = Color3.fromRGB(246, 248, 252)
+        title.TextSize               = 15
+        title.TextXAlignment         = Enum.TextXAlignment.Left
+        title.ZIndex                 = 82
+        title.Parent                 = modal
+
+        local desc = Instance.new("TextLabel")
+        desc.Position               = UDim2.new(0, 16, 0, 38)
+        desc.Size                   = UDim2.new(1, -32, 0, 32)
+        desc.BackgroundTransparency = 1
+        desc.Font                   = Enum.Font.Gotham
+        desc.Text                   = "Do you want to close the script? Execute it again anytime to reload."
+        desc.TextColor3             = Color3.fromRGB(165, 172, 190)
+        desc.TextSize               = 11
+        desc.TextWrapped            = true
+        desc.TextXAlignment         = Enum.TextXAlignment.Left
+        desc.ZIndex                 = 82
+        desc.Parent                 = modal
+
+        -- Grey Cancel button
+        local cancelBtn = Instance.new("TextButton")
+        cancelBtn.Name             = "CancelBtn"
+        cancelBtn.Position         = UDim2.new(0, 16, 1, -44)
+        cancelBtn.Size             = UDim2.new(0.5, -22, 0, 30)
+        cancelBtn.BackgroundColor3 = Color3.fromRGB(88, 94, 108)
+        cancelBtn.AutoButtonColor  = false
+        cancelBtn.Font             = Enum.Font.GothamBold
+        cancelBtn.Text             = "Cancel"
+        cancelBtn.TextColor3       = Color3.fromRGB(245, 247, 250)
+        cancelBtn.TextSize         = 12
+        cancelBtn.ZIndex           = 83
+        cancelBtn.Parent           = modal
+
+        local cbc = Instance.new("UICorner")
+        cbc.CornerRadius = UDim.new(0, 7)
+        cbc.Parent       = cancelBtn
+
+        -- Red Close button
+        local closeBtn = Instance.new("TextButton")
+        closeBtn.Name             = "CloseBtn"
+        closeBtn.Position         = UDim2.new(0.5, 6, 1, -44)
+        closeBtn.Size             = UDim2.new(0.5, -22, 0, 30)
+        closeBtn.BackgroundColor3 = Color3.fromRGB(220, 38, 48)
+        closeBtn.AutoButtonColor  = false
+        closeBtn.Font             = Enum.Font.GothamBold
+        closeBtn.Text             = "Close"
+        closeBtn.TextColor3       = Color3.fromRGB(255, 255, 255)
+        closeBtn.TextSize         = 12
+        closeBtn.ZIndex           = 83
+        closeBtn.Parent           = modal
+
+        local rbc = Instance.new("UICorner")
+        rbc.CornerRadius = UDim.new(0, 7)
+        rbc.Parent       = closeBtn
+
+        local function closePopupOnly()
+            backdrop.Visible = false
+        end
+
+        local function fullUnloadScript()
+            backdrop.Visible = false
+
+            -- Turn off all boolean features cleanly before teardown
+            if type(Config) == "table" then
+                for k, v in pairs(Config) do
+                    if type(v) == "boolean" then
+                        Config[k] = false
+                    end
+                end
+            end
+
+            local env = (getgenv and getgenv()) or _G
+            if type(rawget(env, "__BFHubStop")) == "function" then
+                pcall(env.__BFHubStop)
+            else
+                State.Running = false
+                pcall(RunService.Set3dRenderingEnabled, RunService, true)
+                for i = #addonConns, 1, -1 do
+                    pcall(function() addonConns[i]:Disconnect() end)
+                    addonConns[i] = nil
+                end
+                if screenGui and screenGui.Parent then
+                    pcall(function() screenGui:Destroy() end)
+                end
+                if VisualsFolder and VisualsFolder.Parent then
+                    pcall(function() VisualsFolder:Destroy() end)
+                end
+                if WorldVisualsFolder and WorldVisualsFolder.Parent then
+                    pcall(function() WorldVisualsFolder:Destroy() end)
+                end
+            end
+        end
+
+        bindConn(cancelBtn.MouseButton1Click, closePopupOnly)
+        bindConn(backdrop.MouseButton1Click, closePopupOnly)
+        bindConn(closeBtn.MouseButton1Click, fullUnloadScript)
+
+        -- Replace the HeaderBar X button click by hiding the old button and overlaying a clean X button
+        local headerBar = mainWin:FindFirstChild("HeaderBar")
+        if headerBar then
+            local origXBtn = nil
+            for _, child in ipairs(headerBar:GetChildren()) do
+                if child:IsA("TextButton")
+                    and child.AnchorPoint.X == 1
+                    and child.Position.X.Scale == 1
+                    and child.Position.X.Offset == -6
+                then
+                    origXBtn = child
+                    break
+                end
+            end
+
+            if origXBtn then
+                origXBtn.Visible = false
+            end
+
+            local oldOverlayX = headerBar:FindFirstChild("AddonCloseXBtn")
+            if oldOverlayX then
+                oldOverlayX:Destroy()
+            end
+
+            local newX = Instance.new("TextButton")
+            newX.Name                   = "AddonCloseXBtn"
+            newX.AnchorPoint            = Vector2.new(1, 0.5)
+            newX.Position               = UDim2.new(1, -6, 0.5, 0)
+            newX.Size                   = UDim2.fromOffset(22, 22)
+            newX.BackgroundColor3       = Theme.CardBg
+            newX.BackgroundTransparency = 0.65
+            newX.AutoButtonColor        = false
+            newX.Text                   = ""
+            newX.ZIndex                 = 28
+            newX.Parent                 = headerBar
+
+            local nxc = Instance.new("UICorner")
+            nxc.CornerRadius = UDim.new(0, 6)
+            nxc.Parent       = newX
+
+            local nxIco = Instance.new("ImageLabel")
+            nxIco.AnchorPoint            = Vector2.new(0.5, 0.5)
+            nxIco.Position               = UDim2.fromScale(0.5, 0.5)
+            nxIco.Size                   = UDim2.fromOffset(12, 12)
+            nxIco.BackgroundTransparency = 1
+            nxIco.Image                  = LucideIcons.Close
+            nxIco.ImageColor3            = Theme.TextSecondary
+            nxIco.ZIndex                 = 29
+            nxIco.Parent                 = newX
+
+            bindConn(newX.MouseEnter, function()
+                TweenService:Create(newX, TweenInfo.new(0.12), {
+                    BackgroundColor3       = Color3.fromRGB(205, 32, 42),
+                    BackgroundTransparency = 0.10
+                }):Play()
+                nxIco.ImageColor3 = Theme.TextPrimary
+            end)
+
+            bindConn(newX.MouseLeave, function()
+                TweenService:Create(newX, TweenInfo.new(0.12), {
+                    BackgroundColor3       = Theme.CardBg,
+                    BackgroundTransparency = 0.65
+                }):Play()
+                nxIco.ImageColor3 = Theme.TextSecondary
+            end)
+
+            bindConn(newX.MouseButton1Click, function()
+                backdrop.Visible = true
+            end)
+        end
+    end
+
+    -- Chain addon cleanup into __BFHubStop
+    local env = (getgenv and getgenv()) or _G
+    local prevStop = rawget(env, "__BFHubStop")
+    if type(prevStop) == "function" then
+        env.__BFHubStop = function()
+            for i = #addonConns, 1, -1 do
+                pcall(function() addonConns[i]:Disconnect() end)
+                addonConns[i] = nil
+            end
+            prevStop()
+        end
     end
 end
