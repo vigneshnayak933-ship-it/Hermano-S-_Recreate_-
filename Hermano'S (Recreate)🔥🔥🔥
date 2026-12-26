@@ -12586,3 +12586,560 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 13 END: GUARDED MASTER LOOPS, SMOOTH CAMERA LOCK, INPUTS & SHUTDOWN] <<<<<<<<<<<<<<<<<<<<
+-- Bottom addon: top-right quick HUD, top-left main panel, compact studs slider, rebuilt attack aura
+do
+    -- 1. Move Camera Lock & TP To Target to top-right, stacked vertically
+    local screenGui = UI and UI.ScreenGui
+    if screenGui then
+        local quickHud = screenGui:FindFirstChild("FixedQuickHUD")
+        if quickHud then
+            quickHud.AnchorPoint = Vector2.new(1, 0)
+            quickHud.Position    = UDim2.new(1, -12, 0, 52)
+            quickHud.Size        = UDim2.fromOffset(104, 62)
+
+            local camBtn = quickHud:FindFirstChild("CameraLockButton")
+            if camBtn then
+                camBtn.Position = UDim2.fromOffset(0, 0)
+            end
+            local tpBtn = quickHud:FindFirstChild("TPToTargetButton")
+            if tpBtn then
+                tpBtn.Position = UDim2.fromOffset(0, 34)
+            end
+        end
+    end
+
+    -- 2. Anchor main panel to top-left
+    local mainWin = UI and UI.MainWindow
+    if mainWin then
+        mainWin.AnchorPoint = Vector2.new(0, 0)
+        mainWin.Position    = UDim2.new(0, 14, 0, 52)
+    end
+
+    -- 3. Replace oversized Silent Aim Range card with a normal 42px slider
+    do
+        local contentArea = mainWin and mainWin:FindFirstChild("ContentArea")
+        local combatPage  = contentArea and contentArea:FindFirstChild("CombatPage")
+        if combatPage then
+            local oldCard   = combatPage:FindFirstChild("Silent Aim Range_SteppedRangeCard")
+            local slotOrder = oldCard and oldCard.LayoutOrder or 9
+            if oldCard then
+                oldCard:Destroy()
+            end
+
+            local stepSize     = 200
+            local maxFinite    = 5000
+            local maxStep      = math.floor(maxFinite / stepSize)
+            local unlimStep    = maxStep + 1
+
+            local card = Instance.new("Frame")
+            card.Name                   = "Silent Aim Range_SliderCard"
+            card.LayoutOrder            = slotOrder
+            card.Size                   = UDim2.new(1, 0, 0, 42)
+            card.BackgroundColor3       = Theme.CardBg
+            card.BackgroundTransparency = Theme.CardTrans
+            card.ZIndex                 = 13
+            card.Parent                 = combatPage
+
+            local corner = Instance.new("UICorner")
+            corner.CornerRadius = UDim.new(0, 9)
+            corner.Parent       = card
+
+            local stroke = Instance.new("UIStroke")
+            stroke.Color        = Theme.CardStroke
+            stroke.Thickness    = 1
+            stroke.Transparency = 0.55
+            stroke.Parent       = card
+
+            local titleLbl = Instance.new("TextLabel")
+            titleLbl.Position               = UDim2.new(0, 14, 0.5, -9)
+            titleLbl.Size                   = UDim2.new(1, -178, 0, 18)
+            titleLbl.BackgroundTransparency = 1
+            titleLbl.Font                   = Enum.Font.GothamBold
+            titleLbl.Text                   = "Silent Aim Range"
+            titleLbl.TextColor3             = Theme.TextPrimary
+            titleLbl.TextSize               = 12
+            titleLbl.TextXAlignment         = Enum.TextXAlignment.Left
+            titleLbl.ZIndex                 = 14
+            titleLbl.Parent                 = card
+
+            local valLbl = Instance.new("TextLabel")
+            valLbl.AnchorPoint            = Vector2.new(1, 0.5)
+            valLbl.Position               = UDim2.new(1, -108, 0.5, 0)
+            valLbl.Size                   = UDim2.fromOffset(58, 18)
+            valLbl.BackgroundTransparency = 1
+            valLbl.Font                   = Enum.Font.GothamBold
+            valLbl.Text                   = tostring(Config.AimRange or 1200)
+            valLbl.TextColor3             = Theme.AccentCyan
+            valLbl.TextSize               = 11
+            valLbl.TextXAlignment         = Enum.TextXAlignment.Right
+            valLbl.ZIndex                 = 14
+            valLbl.Parent                 = card
+
+            local track = Instance.new("Frame")
+            track.AnchorPoint      = Vector2.new(1, 0.5)
+            track.Position         = UDim2.new(1, -14, 0.5, 0)
+            track.Size             = UDim2.fromOffset(86, 5)
+            track.BackgroundColor3 = Theme.SliderTrack
+            track.ZIndex           = 14
+            track.Parent           = card
+
+            local tc = Instance.new("UICorner")
+            tc.CornerRadius = UDim.new(1, 0)
+            tc.Parent       = track
+
+            local fill = Instance.new("Frame")
+            fill.Size             = UDim2.new(0, 0, 1, 0)
+            fill.BackgroundColor3 = Theme.SliderFill
+            fill.ZIndex           = 15
+            fill.Parent           = track
+
+            local fc = Instance.new("UICorner")
+            fc.CornerRadius = UDim.new(1, 0)
+            fc.Parent       = fill
+
+            local thumb = Instance.new("Frame")
+            thumb.AnchorPoint      = Vector2.new(0.5, 0.5)
+            thumb.Position         = UDim2.new(0, 0, 0.5, 0)
+            thumb.Size             = UDim2.fromOffset(14, 14)
+            thumb.BackgroundColor3 = Theme.SliderThumb
+            thumb.ZIndex           = 16
+            thumb.Parent           = track
+
+            local thc = Instance.new("UICorner")
+            thc.CornerRadius = UDim.new(1, 0)
+            thc.Parent       = thumb
+
+            local touchPad = Instance.new("TextButton")
+            touchPad.AnchorPoint            = Vector2.new(1, 0.5)
+            touchPad.Position               = UDim2.new(1, -10, 0.5, 0)
+            touchPad.Size                   = UDim2.fromOffset(96, 28)
+            touchPad.BackgroundTransparency = 1
+            touchPad.AutoButtonColor        = false
+            touchPad.Text                   = ""
+            touchPad.ZIndex                 = 17
+            touchPad.Parent                 = card
+
+            local function applyStep(stepIdx, notifyState)
+                local clamped = math.clamp(math.floor(stepIdx + 0.5), 0, unlimStep)
+                local alpha   = clamped / unlimStep
+                local isUnlim = (clamped >= unlimStep)
+                local studs   = isUnlim and maxFinite or (clamped * stepSize)
+
+                fill.Size      = UDim2.new(alpha, 0, 1, 0)
+                thumb.Position = UDim2.new(alpha, 0, 0.5, 0)
+
+                if isUnlim then
+                    valLbl.Text           = "Unlimited"
+                    valLbl.TextColor3     = Theme.SuccessGreen
+                    fill.BackgroundColor3 = Theme.VisualGreen
+                else
+                    valLbl.Text           = tostring(studs)
+                    valLbl.TextColor3     = Theme.AccentCyan
+                    fill.BackgroundColor3 = Theme.SliderFill
+                end
+
+                if notifyState then
+                    Config.AimRange          = studs
+                    Config.AimRangeUnlimited = isUnlim
+                    if not isUnlim and studs == 0 then
+                        State.StickyTarget     = nil
+                        State.VisualLineTarget = nil
+                        State.CurrentTarget    = nil
+                        if SilentAim and SilentAim.Clear then
+                            SilentAim.Clear()
+                        end
+                    end
+                end
+            end
+
+            local startStep = Config.AimRangeUnlimited and unlimStep
+                or math.clamp(math.floor(((tonumber(Config.AimRange) or 1200) / stepSize) + 0.5), 0, maxStep)
+            applyStep(startStep, false)
+
+            local dragging = false
+            local function updateFromX(absX)
+                local w    = math.max(track.AbsoluteSize.X, 1)
+                local relX = math.clamp((absX - track.AbsolutePosition.X) / w, 0, 1)
+                applyStep(relX * unlimStep, true)
+            end
+
+            Core.TrackConn(touchPad.InputBegan:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                    dragging = true
+                    combatPage.ScrollingEnabled = false
+                    updateFromX(inp.Position.X)
+                end
+            end))
+
+            Core.TrackConn(UserInputService.InputChanged:Connect(function(inp)
+                if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+                    updateFromX(inp.Position.X)
+                end
+            end))
+
+            Core.TrackConn(UserInputService.InputEnded:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                    if dragging then
+                        dragging = false
+                        combatPage.ScrollingEnabled = true
+                    end
+                end
+            end))
+
+            UI.AimRangeSliderRef = {
+                Set = function(studsVal, isUnlim)
+                    if isUnlim then
+                        applyStep(unlimStep, false)
+                    else
+                        applyStep(math.floor(((tonumber(studsVal) or 1200) / stepSize) + 0.5), false)
+                    end
+                end
+            }
+
+            -- Keep sidebar search working for the replaced card
+            local sidebar = mainWin:FindFirstChild("Sidebar")
+            local searchBox = sidebar and sidebar:FindFirstChildWhichIsA("TextBox", true)
+            if searchBox then
+                Core.TrackConn(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+                    local q = string.lower(searchBox.Text or "")
+                    card.Visible = (q == "" or string.find("silent aim range studs distance unlimited", q, 1, true) ~= nil)
+                end))
+            end
+        end
+    end
+
+    -- 4. Rebuild Attack Aura: grab nearest mob in range, equip weapon, face it, and land hits
+    do
+        local lastEquipTick    = 0
+        local lastSwingTick    = 0
+        local lastFruitM1Tick  = 0
+        local comboIndex       = 1
+
+        local skippedNames = {
+            compass = true, chalice = true, goblet = true, torch = true,
+            fruit = true, bait = true, cup = true, tool = true,
+            awakening = true, agility = true, instinct = true
+        }
+
+        local function getWeaponPriority(tool)
+            if not tool or not tool:IsA("Tool") then
+                return 0, false
+            end
+
+            local tip = string.lower(tostring(tool.ToolTip or ""))
+            local wt  = string.lower(tostring(tool:GetAttribute("WeaponType") or ""))
+            if tip == "gun" or wt == "gun" or tip == "wear" or tip == "accessory" or tip == "jobtool" then
+                return 0, false
+            end
+
+            if tool:FindFirstChild("Eat")
+                or tool:FindFirstChild("EatRemote")
+                or tool:FindFirstChild("DropRemote")
+                or tool:FindFirstChild("Store")
+                or tool:FindFirstChild("FruitModel")
+            then
+                return 0, false
+            end
+
+            local low = string.lower(tool.Name or "")
+            if skippedNames[low] or string.find(low, " fruit", 1, true) then
+                return 0, false
+            end
+
+            if tip == "melee" or wt == "melee" then
+                return 3, false
+            elseif tip == "sword" or wt == "sword" then
+                return 2, false
+            elseif tip == "blox fruit" or tip == "demon fruit" or wt == "blox fruit" or wt == "demon fruit"
+                or tool:FindFirstChild("LeftClickRemote") ~= nil or string.find(tool.Name, "-", 1, true) ~= nil
+            then
+                return 1, true
+            end
+
+            -- Fallback for custom melee/sword tools with combat remotes
+            if tool:FindFirstChild("RemoteEvent") or tool:FindFirstChild("MousePos") then
+                return 2, false
+            end
+            return 0, false
+        end
+
+        local function isTransformed(char)
+            if not char then return false end
+            return char:GetAttribute("Transformed") == true
+                or char:GetAttribute("BeastForm") == true
+                or char:GetAttribute("DragonForm") == true
+                or char:GetAttribute("VenomForm") == true
+                or char:FindFirstChild("LeftClickRemote", true) ~= nil
+        end
+
+        local function ensureWeaponEquipped(myChar, myHum)
+            local current = myChar:FindFirstChildOfClass("Tool")
+            if current then
+                local prio, isFruit = getWeaponPriority(current)
+                if prio > 0 then
+                    return current, isFruit
+                end
+            elseif isTransformed(myChar) then
+                return nil, true
+            end
+
+            local now = os.clock()
+            if (now - lastEquipTick) < 0.25 then
+                return nil, false
+            end
+
+            local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+            if not bp then
+                return nil, false
+            end
+
+            local bestTool, bestPrio, bestIsFruit = nil, 0, false
+            for _, item in ipairs(bp:GetChildren()) do
+                if item:IsA("Tool") then
+                    local prio, isFruit = getWeaponPriority(item)
+                    if prio > bestPrio then
+                        bestPrio    = prio
+                        bestTool    = item
+                        bestIsFruit = isFruit
+                    end
+                end
+            end
+
+            if bestTool and myHum then
+                lastEquipTick = now
+                pcall(function()
+                    myHum:EquipTool(bestTool)
+                end)
+                return bestTool, bestIsFruit
+            end
+
+            return nil, false
+        end
+
+        local function getMobHitPart(model)
+            return model:FindFirstChild("HumanoidRootPart")
+                or model:FindFirstChild("UpperTorso")
+                or model:FindFirstChild("Torso")
+                or model:FindFirstChild("Head")
+                or model.PrimaryPart
+                or model:FindFirstChildWhichIsA("BasePart")
+        end
+
+        local function collectNearbyMobs(myChar, myPos, maxRadius)
+            local found = {}
+            local seen  = {}
+
+            local function scanFolder(folder)
+                if not folder then return end
+                for _, npc in ipairs(folder:GetChildren()) do
+                    if npc:IsA("Model") and npc ~= myChar and not seen[npc] and not State.BlacklistedTargets[npc] then
+                        local hum = npc:FindFirstChildOfClass("Humanoid")
+                        if hum and hum.Health > 0.5 then
+                            local okSt, st = pcall(hum.GetState, hum)
+                            if not (okSt and st == Enum.HumanoidStateType.Dead) then
+                                local part = getMobHitPart(npc)
+                                if part and part.Parent then
+                                    local dist = (part.Position - myPos).Magnitude
+                                    if dist <= maxRadius then
+                                        seen[npc] = true
+                                        table.insert(found, { Model = npc, Part = part, Dist = dist })
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            scanFolder(Core.GetEnemiesFolder() or Workspace:FindFirstChild("Enemies"))
+            scanFolder(Workspace:FindFirstChild("SeaBeasts"))
+
+            -- Also include valid PvP targets when AimTarget is Player or Both
+            local mode = Config.AimTarget or "Player"
+            if mode == "Player" or mode == "Both" then
+                local localSafe = Core.IsLocalPlayerInsideSafeZone()
+                for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
+                    local char = Core.GetCharacter(plr)
+                    if char and char ~= myChar and not seen[char] then
+                        local canHit, pvpState = Core.CanTargetPlayer(plr)
+                        if canHit and pvpState ~= "Disable Pvp" and (not localSafe or pvpState == "InCombat") then
+                            local part = getMobHitPart(char)
+                            if part then
+                                local dist = (part.Position - myPos).Magnitude
+                                if dist <= maxRadius then
+                                    seen[char] = true
+                                    table.insert(found, { Model = char, Part = part, Dist = dist })
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            if #found == 0 then
+                return nil, {}
+            end
+
+            table.sort(found, function(a, b)
+                return a.Dist < b.Dist
+            end)
+
+            local nearestPart = found[1].Part
+            local hitList     = {}
+            local cap         = math.min(#found, 12)
+            for i = 1, cap do
+                hitList[i] = { found[i].Model, found[i].Part }
+            end
+            return nearestPart, hitList
+        end
+
+        local function faceTargetHorizontally(myHrp, targetPos)
+            local myPos = myHrp.Position
+            local flat  = Vector3.new(targetPos.X, myPos.Y, targetPos.Z)
+            if (flat - myPos).Magnitude <= 0.1 then
+                return
+            end
+            local savedVel = myHrp.AssemblyLinearVelocity
+            myHrp.CFrame                  = CFrame.lookAt(myPos, flat)
+            myHrp.AssemblyLinearVelocity  = savedVel
+            myHrp.AssemblyAngularVelocity = Vector3.zero
+        end
+
+        local function resolveAttackRemotes()
+            if State.RegisterAttack and State.RegisterAttack.Parent and State.RegisterHit and State.RegisterHit.Parent then
+                return State.RegisterAttack, State.RegisterHit
+            end
+            Core.ResolveCombatNet(true)
+            return State.RegisterAttack, State.RegisterHit
+        end
+
+        function Aura.Collect360Targets(myChar, myPos, maxRadius)
+            return collectNearbyMobs(myChar, myPos, maxRadius)
+        end
+
+        function Aura.ExecuteFastAttack()
+            if not Config.AttackAura or not State.IsLocalAlive or State.AutoSafeActive or AntiHacker.Active then
+                return
+            end
+            if Config.AntiStun and AntiStun.IsStunned then
+                return
+            end
+            if SilentAim and SilentAim.IsHoldingSkill and SilentAim.IsHoldingSkill() then
+                return
+            end
+            if SilentAim and SilentAim.IsFlightActive and SilentAim.IsFlightActive() then
+                return
+            end
+            if not Core.IsPlayerAlive(LocalPlayer) then
+                return
+            end
+
+            local myChar = Core.GetCharacter(LocalPlayer)
+            local myHrp  = Core.GetRootPart(LocalPlayer)
+            local myHum  = Core.GetHumanoid(LocalPlayer)
+            if not myChar or not myHrp or not myHum or myHum.Health <= 0.5 then
+                return
+            end
+
+            local auraReach = math.clamp(tonumber(Config.AttackAuraRadius) or 68, 20, 75)
+            local basePart, hitList = collectNearbyMobs(myChar, myHrp.Position, auraReach)
+            if not basePart or #hitList == 0 then
+                return
+            end
+
+            -- Auto-equip a valid Melee/Sword/Fruit weapon if needed
+            local weapon, isFruit = ensureWeaponEquipped(myChar, myHum)
+            if not weapon and not isFruit then
+                return
+            end
+
+            if weapon then
+                local holdVal = weapon:FindFirstChild("Holding")
+                if holdVal and holdVal:IsA("BoolValue") and holdVal.Value == true then
+                    return
+                end
+            end
+
+            -- Turn character to face the nearest target
+            faceTargetHorizontally(myHrp, basePart.Position)
+
+            local regAtk, regHit = resolveAttackRemotes()
+            local now = os.clock()
+
+            -- Fire RegisterAttack + RegisterHit cleanly (2-arg signature for Update 31)
+            if regAtk then
+                pcall(function()
+                    regAtk:FireServer(0)
+                end)
+            end
+
+            if regHit then
+                pcall(function()
+                    regHit:FireServer(basePart, hitList)
+                end)
+            end
+
+            pcall(function()
+                local renv   = getrenv and getrenv() or _G
+                local sendFn = (renv and renv._G and renv._G.SendHitsToServer) or _G.SendHitsToServer
+                if type(sendFn) == "function" then
+                    sendFn(basePart, hitList)
+                end
+            end)
+
+            if NetHitAuth.Captured and NetHitAuth.Remote and NetHitAuth.Remote.Parent then
+                local meshOrHead = basePart.Parent
+                    and (basePart.Parent:FindFirstChildWhichIsA("MeshPart") or basePart)
+                    or basePart
+                local obfArgs = {
+                    NetHitAuth.HitToken,
+                    NetHitAuth.SessionId,
+                    meshOrHead,
+                    hitList,
+                    [6] = NetHitAuth.SessionHex
+                }
+                pcall(function()
+                    NetHitAuth.Remote:FireServer(unpack(obfArgs, 1, 6))
+                end)
+            end
+
+            -- Fruit M1 LeftClickRemote support (throttled cleanly)
+            local lcRemote = (weapon and weapon:FindFirstChild("LeftClickRemote", true))
+                or (isFruit and myChar:FindFirstChild("LeftClickRemote", true))
+                or nil
+            if lcRemote and lcRemote:IsA("RemoteEvent") and (now - lastFruitM1Tick) >= 0.22 then
+                lastFruitM1Tick = now
+                local diff = basePart.Position - myHrp.Position
+                local dir  = (diff.Magnitude > 0.01) and diff.Unit or myHrp.CFrame.LookVector
+                comboIndex = (comboIndex % 4) + 1
+                State.ComboCounter = comboIndex
+                pcall(function()
+                    lcRemote:FireServer(dir, comboIndex)
+                end)
+            end
+
+            -- Trigger actual swing and keep CombatFramework ready for Melee/Sword
+            if not isFruit then
+                local ac = Core.GetCombatActiveController()
+                if ac then
+                    pcall(function()
+                        ac.timeToNextAttack = 0
+                        ac.attacking        = false
+                        ac.blocking         = false
+                        ac.increment        = 3
+                        ac.hitboxMagnitude  = auraReach
+                    end)
+                end
+
+                if weapon and (now - lastSwingTick) >= 0.16 then
+                    lastSwingTick = now
+                    pcall(function()
+                        weapon:Activate()
+                    end)
+                end
+            end
+        end
+
+        Core.ExecuteFastAttack = Aura.ExecuteFastAttack
+    end
+end
