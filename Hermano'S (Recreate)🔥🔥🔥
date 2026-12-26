@@ -12586,10 +12586,16 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 13 END: GUARDED MASTER LOOPS, SMOOTH CAMERA LOCK, INPUTS & SHUTDOWN] <<<<<<<<<<<<<<<<<<<<
--- Bottom addon: top-right quick HUD, top-left main panel, compact studs slider, rebuilt attack aura
 do
-    -- 1. Move Camera Lock & TP To Target to top-right, stacked vertically
     local screenGui = UI and UI.ScreenGui
+    local mainWin   = UI and UI.MainWindow
+
+    -- Fix FOV circle drawing on top of the main menu
+    if UI and UI.FOVCircleFrame then
+        UI.FOVCircleFrame.ZIndex = 2
+    end
+
+    -- Top-right stacked Camera Lock & TP To Target
     if screenGui then
         local quickHud = screenGui:FindFirstChild("FixedQuickHUD")
         if quickHud then
@@ -12606,30 +12612,39 @@ do
                 tpBtn.Position = UDim2.fromOffset(0, 34)
             end
         end
+
+        -- Keep floating V toggle clear of the main window header
+        local vBtn = UI.FloatingToggleBtn or screenGui:FindFirstChild("FloatingToggleIcon")
+        if vBtn then
+            vBtn.AnchorPoint = Vector2.new(0.5, 0)
+            vBtn.Position    = UDim2.new(0.5, 0, 0, 42)
+            vBtn.ZIndex      = 32
+        end
     end
 
-    -- 2. Anchor main panel to top-left
-    local mainWin = UI and UI.MainWindow
+    -- Position main panel top-left below Roblox icons & floating V button
     if mainWin then
         mainWin.AnchorPoint = Vector2.new(0, 0)
-        mainWin.Position    = UDim2.new(0, 14, 0, 52)
+        mainWin.Position    = UDim2.new(0, 12, 0, 86)
+        mainWin.ZIndex      = 10
     end
 
-    -- 3. Replace oversized Silent Aim Range card with a normal 42px slider
+    -- Compact 42px Silent Aim Range slider (0 -> 5000 in 200-stud steps -> Unlimited)
     do
         local contentArea = mainWin and mainWin:FindFirstChild("ContentArea")
         local combatPage  = contentArea and contentArea:FindFirstChild("CombatPage")
         if combatPage then
-            local oldCard   = combatPage:FindFirstChild("Silent Aim Range_SteppedRangeCard")
-            local slotOrder = oldCard and oldCard.LayoutOrder or 9
-            if oldCard then
-                oldCard:Destroy()
-            end
+            local oldStepped = combatPage:FindFirstChild("Silent Aim Range_SteppedRangeCard")
+            local oldSlider  = combatPage:FindFirstChild("Silent Aim Range_SliderCard")
+            local slotOrder  = (oldStepped and oldStepped.LayoutOrder) or (oldSlider and oldSlider.LayoutOrder) or 9
 
-            local stepSize     = 200
-            local maxFinite    = 5000
-            local maxStep      = math.floor(maxFinite / stepSize)
-            local unlimStep    = maxStep + 1
+            if oldStepped then oldStepped:Destroy() end
+            if oldSlider then oldSlider:Destroy() end
+
+            local stepSize  = 200
+            local maxFinite = 5000
+            local maxStep   = math.floor(maxFinite / stepSize)
+            local unlimStep = maxStep + 1
 
             local card = Instance.new("Frame")
             card.Name                   = "Silent Aim Range_SliderCard"
@@ -12796,8 +12811,7 @@ do
                 end
             }
 
-            -- Keep sidebar search working for the replaced card
-            local sidebar = mainWin:FindFirstChild("Sidebar")
+            local sidebar   = mainWin:FindFirstChild("Sidebar")
             local searchBox = sidebar and sidebar:FindFirstChildWhichIsA("TextBox", true)
             if searchBox then
                 Core.TrackConn(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
@@ -12808,12 +12822,12 @@ do
         end
     end
 
-    -- 4. Rebuild Attack Aura: grab nearest mob in range, equip weapon, face it, and land hits
+    -- Silent 360 attack aura (never rotates or turns your character)
     do
-        local lastEquipTick    = 0
-        local lastSwingTick    = 0
-        local lastFruitM1Tick  = 0
-        local comboIndex       = 1
+        local lastEquipTick   = 0
+        local lastSwingTick   = 0
+        local lastFruitM1Tick = 0
+        local comboIndex      = 1
 
         local skippedNames = {
             compass = true, chalice = true, goblet = true, torch = true,
@@ -12856,7 +12870,6 @@ do
                 return 1, true
             end
 
-            -- Fallback for custom melee/sword tools with combat remotes
             if tool:FindFirstChild("RemoteEvent") or tool:FindFirstChild("MousePos") then
                 return 2, false
             end
@@ -12916,7 +12929,7 @@ do
             return nil, false
         end
 
-        local function getMobHitPart(model)
+        local function getHitPart(model)
             return model:FindFirstChild("HumanoidRootPart")
                 or model:FindFirstChild("UpperTorso")
                 or model:FindFirstChild("Torso")
@@ -12925,7 +12938,7 @@ do
                 or model:FindFirstChildWhichIsA("BasePart")
         end
 
-        local function collectNearbyMobs(myChar, myPos, maxRadius)
+        local function collectTargets(myChar, myPos, maxRadius)
             local found = {}
             local seen  = {}
 
@@ -12937,7 +12950,7 @@ do
                         if hum and hum.Health > 0.5 then
                             local okSt, st = pcall(hum.GetState, hum)
                             if not (okSt and st == Enum.HumanoidStateType.Dead) then
-                                local part = getMobHitPart(npc)
+                                local part = getHitPart(npc)
                                 if part and part.Parent then
                                     local dist = (part.Position - myPos).Magnitude
                                     if dist <= maxRadius then
@@ -12954,7 +12967,6 @@ do
             scanFolder(Core.GetEnemiesFolder() or Workspace:FindFirstChild("Enemies"))
             scanFolder(Workspace:FindFirstChild("SeaBeasts"))
 
-            -- Also include valid PvP targets when AimTarget is Player or Both
             local mode = Config.AimTarget or "Player"
             if mode == "Player" or mode == "Both" then
                 local localSafe = Core.IsLocalPlayerInsideSafeZone()
@@ -12963,7 +12975,7 @@ do
                     if char and char ~= myChar and not seen[char] then
                         local canHit, pvpState = Core.CanTargetPlayer(plr)
                         if canHit and pvpState ~= "Disable Pvp" and (not localSafe or pvpState == "InCombat") then
-                            local part = getMobHitPart(char)
+                            local part = getHitPart(char)
                             if part then
                                 local dist = (part.Position - myPos).Magnitude
                                 if dist <= maxRadius then
@@ -12993,18 +13005,6 @@ do
             return nearestPart, hitList
         end
 
-        local function faceTargetHorizontally(myHrp, targetPos)
-            local myPos = myHrp.Position
-            local flat  = Vector3.new(targetPos.X, myPos.Y, targetPos.Z)
-            if (flat - myPos).Magnitude <= 0.1 then
-                return
-            end
-            local savedVel = myHrp.AssemblyLinearVelocity
-            myHrp.CFrame                  = CFrame.lookAt(myPos, flat)
-            myHrp.AssemblyLinearVelocity  = savedVel
-            myHrp.AssemblyAngularVelocity = Vector3.zero
-        end
-
         local function resolveAttackRemotes()
             if State.RegisterAttack and State.RegisterAttack.Parent and State.RegisterHit and State.RegisterHit.Parent then
                 return State.RegisterAttack, State.RegisterHit
@@ -13014,7 +13014,7 @@ do
         end
 
         function Aura.Collect360Targets(myChar, myPos, maxRadius)
-            return collectNearbyMobs(myChar, myPos, maxRadius)
+            return collectTargets(myChar, myPos, maxRadius)
         end
 
         function Aura.ExecuteFastAttack()
@@ -13042,12 +13042,11 @@ do
             end
 
             local auraReach = math.clamp(tonumber(Config.AttackAuraRadius) or 68, 20, 75)
-            local basePart, hitList = collectNearbyMobs(myChar, myHrp.Position, auraReach)
+            local basePart, hitList = collectTargets(myChar, myHrp.Position, auraReach)
             if not basePart or #hitList == 0 then
                 return
             end
 
-            -- Auto-equip a valid Melee/Sword/Fruit weapon if needed
             local weapon, isFruit = ensureWeaponEquipped(myChar, myHum)
             if not weapon and not isFruit then
                 return
@@ -13060,13 +13059,9 @@ do
                 end
             end
 
-            -- Turn character to face the nearest target
-            faceTargetHorizontally(myHrp, basePart.Position)
-
             local regAtk, regHit = resolveAttackRemotes()
             local now = os.clock()
 
-            -- Fire RegisterAttack + RegisterHit cleanly (2-arg signature for Update 31)
             if regAtk then
                 pcall(function()
                     regAtk:FireServer(0)
@@ -13103,7 +13098,6 @@ do
                 end)
             end
 
-            -- Fruit M1 LeftClickRemote support (throttled cleanly)
             local lcRemote = (weapon and weapon:FindFirstChild("LeftClickRemote", true))
                 or (isFruit and myChar:FindFirstChild("LeftClickRemote", true))
                 or nil
@@ -13118,7 +13112,6 @@ do
                 end)
             end
 
-            -- Trigger actual swing and keep CombatFramework ready for Melee/Sword
             if not isFruit then
                 local ac = Core.GetCombatActiveController()
                 if ac then
