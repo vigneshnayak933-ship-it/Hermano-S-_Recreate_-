@@ -13428,3 +13428,294 @@ do
         end
     end
 end
+-- Right-side Quick HUD lock & GUI overlay blocker
+do
+    local Players          = game:GetService("Players")
+    local Workspace        = game:GetService("Workspace")
+    local LocalPlayer      = Players.LocalPlayer
+    local env              = (getgenv and getgenv()) or _G
+
+    if type(rawget(env, "__BFRightHudGuardStop")) == "function" then
+        pcall(env.__BFRightHudGuardStop)
+        env.__BFRightHudGuardStop = nil
+    end
+
+    local conns = {}
+    local alive = true
+
+    local function track(sig, fn)
+        local c = sig:Connect(function(...)
+            if not alive then return end
+            fn(...)
+        end)
+        table.insert(conns, c)
+        return c
+    end
+
+    local function getGuiRoots()
+        local roots = {}
+        local seen  = {}
+        local function addRoot(inst)
+            if inst and not seen[inst] then
+                seen[inst] = true
+                table.insert(roots, inst)
+            end
+        end
+
+        if type(gethui) == "function" then
+            local ok, ui = pcall(gethui)
+            if ok then addRoot(ui) end
+        end
+        local okCore, core = pcall(function() return game:GetService("CoreGui") end)
+        if okCore then addRoot(core) end
+        if LocalPlayer then
+            addRoot(LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+        end
+        return roots
+    end
+
+    local function findHubScreenGui()
+        if type(UI) == "table" and UI.ScreenGui and UI.ScreenGui.Parent then
+            return UI.ScreenGui
+        end
+        for _, root in ipairs(getGuiRoots()) do
+            for _, child in ipairs(root:GetChildren()) do
+                if child:IsA("ScreenGui") then
+                    if child.Name == "BloxFruit_PVP_Hub"
+                        or child.Name == "HermanosDev_PVP_Hub"
+                        or child:FindFirstChild("CameraLockButton", true) ~= nil
+                        or child:FindFirstChild("TPToTargetButton", true) ~= nil
+                    then
+                        return child
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function applyLayoutAndBlockOverlays(sg)
+        if not sg or not sg.Parent then return end
+
+        sg.DisplayOrder   = 9999999
+        sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        sg.IgnoreGuiInset = true
+
+        local mainWin   = sg:FindFirstChild("MainWindow", true)
+        local fovCircle = sg:FindFirstChild("FOVCircle", true)
+        local topBanner = sg:FindFirstChild("TopBannerPill", true)
+        local vToggle   = sg:FindFirstChild("FloatingToggleIcon", true)
+        local camDot    = sg:FindFirstChild("CameraLockInvisibleGreenDot", true)
+        local notifHold = sg:FindFirstChild("NotificationHolder", true)
+        local sideBox   = sg:FindFirstChild("LocatorMinimizedSideBox", true)
+        local locWin    = sg:FindFirstChild("ServerPvpLocatorWindow", true)
+        local passModal = sg:FindFirstChild("NewGuiPasswordModal", true)
+        local whiteScr  = sg:FindFirstChild("WhiteScreenOverlay", true)
+
+        -- 1. Force Camera Lock & TP To Target strictly to the RIGHT side
+        local camBtn   = sg:FindFirstChild("CameraLockButton", true)
+        local tpBtn    = sg:FindFirstChild("TPToTargetButton", true)
+        local quickHud = sg:FindFirstChild("FixedQuickHUD", true)
+            or sg:FindFirstChild("FixedHermanosQuickHUD", true)
+            or (camBtn and camBtn.Parent ~= sg and camBtn.Parent)
+            or (tpBtn and tpBtn.Parent ~= sg and tpBtn.Parent)
+            or nil
+
+        local lockQuick = false
+        local function enforceRightHud()
+            if lockQuick then return end
+            lockQuick = true
+            if quickHud and quickHud:IsA("GuiObject") then
+                quickHud.AnchorPoint = Vector2.new(1, 0)
+                quickHud.Position    = UDim2.new(1, -12, 0, 56)
+                quickHud.Size        = UDim2.fromOffset(108, 66)
+                quickHud.ZIndex      = 45
+                quickHud.Visible     = true
+            end
+            if camBtn and camBtn:IsA("GuiObject") then
+                if quickHud and camBtn.Parent == quickHud then
+                    camBtn.AnchorPoint = Vector2.new(0, 0)
+                    camBtn.Position    = UDim2.fromOffset(0, 0)
+                else
+                    camBtn.AnchorPoint = Vector2.new(1, 0)
+                    camBtn.Position    = UDim2.new(1, -12, 0, 56)
+                end
+                camBtn.Size   = UDim2.fromOffset(108, 29)
+                camBtn.ZIndex = 46
+                camBtn.Active = true
+            end
+            if tpBtn and tpBtn:IsA("GuiObject") then
+                if quickHud and tpBtn.Parent == quickHud then
+                    tpBtn.AnchorPoint = Vector2.new(0, 0)
+                    tpBtn.Position    = UDim2.fromOffset(0, 35)
+                else
+                    tpBtn.AnchorPoint = Vector2.new(1, 0)
+                    tpBtn.Position    = UDim2.new(1, -12, 0, 91)
+                end
+                tpBtn.Size   = UDim2.fromOffset(108, 29)
+                tpBtn.ZIndex = 46
+                tpBtn.Active = true
+            end
+            lockQuick = false
+        end
+
+        enforceRightHud()
+
+        if quickHud and quickHud:IsA("GuiObject") then
+            track(quickHud:GetPropertyChangedSignal("Position"), enforceRightHud)
+            track(quickHud:GetPropertyChangedSignal("AnchorPoint"), enforceRightHud)
+        end
+        if camBtn and camBtn:IsA("GuiObject") then
+            track(camBtn:GetPropertyChangedSignal("Position"), enforceRightHud)
+        end
+        if tpBtn and tpBtn:IsA("GuiObject") then
+            track(tpBtn:GetPropertyChangedSignal("Position"), enforceRightHud)
+        end
+
+        -- 2. Strict ZIndex layering so overlays never draw on top of the main panel
+        if whiteScr and whiteScr:IsA("GuiObject") then whiteScr.ZIndex = 1 end
+        if camDot and camDot:IsA("GuiObject") then camDot.ZIndex = 3 end
+        if topBanner and topBanner:IsA("GuiObject") then
+            topBanner.AnchorPoint = Vector2.new(0.5, 0)
+            topBanner.Position    = UDim2.new(0.5, 0, 0, 6)
+            topBanner.Size        = UDim2.fromOffset(230, 28)
+            topBanner.ZIndex      = 15
+        end
+        if vToggle and vToggle:IsA("GuiObject") then
+            vToggle.AnchorPoint = Vector2.new(0.5, 0)
+            vToggle.Position    = UDim2.new(0.5, 0, 0, 38)
+            vToggle.Size        = UDim2.fromOffset(34, 34)
+            vToggle.ZIndex      = 55
+        end
+        if sideBox and sideBox:IsA("GuiObject") then
+            sideBox.AnchorPoint = Vector2.new(1, 0)
+            sideBox.Position    = UDim2.new(1, -12, 0, 132)
+            sideBox.ZIndex      = 45
+        end
+        if locWin and locWin:IsA("GuiObject") then locWin.ZIndex = 65 end
+        if passModal and passModal:IsA("GuiObject") then passModal.ZIndex = 70 end
+        if notifHold and notifHold:IsA("GuiObject") then notifHold.ZIndex = 75 end
+
+        for _, modalName in ipairs({ "BFAddonCloseBackdrop", "BFCloseConfirmBackdrop" }) do
+            local m = sg:FindFirstChild(modalName)
+            if m and m:IsA("GuiObject") then m.ZIndex = 90 end
+        end
+
+        -- 3. Block FOVCircle from overlapping the menu when MainWindow is open
+        local fovStroke = fovCircle and fovCircle:FindFirstChildOfClass("UIStroke")
+        local function syncFovOverlay()
+            if not fovCircle then return end
+            fovCircle.ZIndex = 2
+            local menuOpen = (mainWin ~= nil and mainWin.Visible == true)
+            if fovStroke then
+                fovStroke.Transparency = menuOpen and 1 or 0.05
+            end
+        end
+
+        if fovCircle then
+            syncFovOverlay()
+            track(fovCircle:GetPropertyChangedSignal("ZIndex"), function()
+                if fovCircle.ZIndex ~= 2 then
+                    fovCircle.ZIndex = 2
+                end
+            end)
+            track(fovCircle:GetPropertyChangedSignal("Visible"), syncFovOverlay)
+        end
+
+        -- 4. Fit MainWindow top-left below V icon, reserve right HUD space, and sink taps
+        if mainWin and mainWin:IsA("GuiObject") then
+            mainWin.AnchorPoint      = Vector2.new(0, 0)
+            mainWin.Position         = UDim2.new(0, 12, 0, 78)
+            mainWin.ZIndex           = 50
+            mainWin.Active           = true
+            mainWin.ClipsDescendants = true
+
+            local oldSink = mainWin:FindFirstChild("OverlayInputBlocker")
+            if oldSink then oldSink:Destroy() end
+
+            local inputSink = Instance.new("TextButton")
+            inputSink.Name                   = "OverlayInputBlocker"
+            inputSink.Size                   = UDim2.fromScale(1, 1)
+            inputSink.BackgroundTransparency = 1
+            inputSink.AutoButtonColor        = false
+            inputSink.Text                   = ""
+            inputSink.Active                 = true
+            inputSink.ZIndex                 = 1
+            inputSink.Parent                 = mainWin
+
+            local scaleObj = mainWin:FindFirstChildOfClass("UIScale")
+            if not scaleObj then
+                scaleObj        = Instance.new("UIScale")
+                scaleObj.Scale  = 1
+                scaleObj.Parent = mainWin
+            end
+
+            local function getMaxSafeScale()
+                local cam   = Workspace.CurrentCamera
+                local vp    = cam and cam.ViewportSize or Vector2.new(800, 380)
+                local baseW = math.max(mainWin.Size.X.Offset, 1)
+                local baseH = math.max(mainWin.Size.Y.Offset, 1)
+                local maxW  = math.max(240, vp.X - 144) -- 12px left + 132px right HUD clearance
+                local maxH  = math.max(160, vp.Y - 90)  -- 78px top + 12px bottom clearance
+                return math.clamp(math.min(1.0, maxW / baseW, maxH / baseH), 0.50, 1.0)
+            end
+
+            local cappingScale = false
+            local function clampMainScale()
+                if cappingScale then return end
+                local maxS = getMaxSafeScale()
+                if scaleObj.Scale > maxS then
+                    cappingScale   = true
+                    scaleObj.Scale = maxS
+                    cappingScale   = false
+                end
+            end
+
+            scaleObj.Scale = getMaxSafeScale()
+            track(scaleObj:GetPropertyChangedSignal("Scale"), clampMainScale)
+            track(mainWin:GetPropertyChangedSignal("Size"), clampMainScale)
+            track(mainWin:GetPropertyChangedSignal("Visible"), function()
+                syncFovOverlay()
+                clampMainScale()
+            end)
+
+            if Workspace.CurrentCamera then
+                track(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), function()
+                    mainWin.Position = UDim2.new(0, 12, 0, 78)
+                    scaleObj.Scale   = getMaxSafeScale()
+                    enforceRightHud()
+                end)
+            end
+        end
+    end
+
+    local function initGuard()
+        local sg = findHubScreenGui()
+        if sg then
+            applyLayoutAndBlockOverlays(sg)
+            return
+        end
+
+        task.spawn(function()
+            local deadline = os.clock() + 10
+            while alive and os.clock() < deadline do
+                local found = findHubScreenGui()
+                if found then
+                    applyLayoutAndBlockOverlays(found)
+                    return
+                end
+                task.wait(0.25)
+            end
+        end)
+    end
+
+    initGuard()
+
+    env.__BFRightHudGuardStop = function()
+        alive = false
+        for i = #conns, 1, -1 do
+            pcall(function() conns[i]:Disconnect() end)
+            conns[i] = nil
+        end
+    end
+end
